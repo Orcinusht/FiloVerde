@@ -44,7 +44,7 @@ function arrancar(cmd, args, listo) {
     procesos.push(p)
     const ver = (d) => {
       const t = d.toString()
-      if (process.env.VERBOSE || /error|⨯|\[ia:|\[capturas|\[apuestas|\[exportar/i.test(t)) process.stdout.write(`   │ ${t}`)
+      if (process.env.VERBOSE || /error|⨯|\[ia:|\[capturas|\[apuestas|\[exportar|\[informe/i.test(t)) process.stdout.write(`   │ ${t}`)
       if (listo.test(t)) ok(p)
     }
     p.stdout.on('data', ver)

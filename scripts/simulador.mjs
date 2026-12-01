@@ -112,6 +112,7 @@ function condiciones(params, valores) {
     const val = resto.join('.')
     const col = ident(k)
     if (op === 'eq') where.push(`${col} = $${valores.push(val)}`)
+    else if (op === 'neq') where.push(`${col} <> $${valores.push(val)}`)
     else if (op === 'gte') where.push(`${col} >= $${valores.push(val)}`)
     else if (op === 'ilike') where.push(`${col} ilike $${valores.push(val.replace(/\*/g, '%'))}`)
     else if (op === 'gt') where.push(`${col} > $${valores.push(val)}`)

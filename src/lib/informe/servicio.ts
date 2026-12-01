@@ -140,6 +140,7 @@ export function interpretar(texto: string | null, stop: string | null): { ok: tr
 export async function avanzarInforme(o: { id: string; almacen: Almacen; lotes: Lotes; coste: Coste; ahora?: Date }): Promise<FilaInforme | null> {
   const f = await o.almacen.leer(o.id)
   if (!f || f.estado !== 'generando' || !f.lote_id || f.lote_id.startsWith('reintentando:')) return f
+  const intentosHechos = Number(f.intentos ?? 1)
   const ahora = o.ahora ?? new Date()
   const r = await o.lotes.consultar(f.lote_id)
   if (r.tipo === 'en_curso') {
@@ -151,9 +152,10 @@ export async function avanzarInforme(o: { id: string; almacen: Almacen; lotes: L
   }
 
   const intentos = [...(f.intentos_detalle ?? [])]
-  let tokensE = f.tokens_entrada
-  let tokensS = f.tokens_salida
-  let coste = f.coste_usd
+  // La base de datos puede devolver los numéricos como texto ("0.304000"): siempre a número.
+  let tokensE = Number(f.tokens_entrada ?? 0)
+  let tokensS = Number(f.tokens_salida ?? 0)
+  let coste = f.coste_usd == null ? null : Number(f.coste_usd)
   let motivoFallo: keyof typeof MENSAJES | null = null
   let reintentable = false
   let listo: ContenidoInforme | null = null
@@ -177,16 +179,16 @@ export async function avanzarInforme(o: { id: string; almacen: Almacen; lotes: L
       const { informe, limpieza } = limpiarInforme(res.informe, f.cifras?.valores ?? {}, f.cifras?.mapa ?? {})
       intentos.push({ lote: f.lote_id, resultado: 'ok', entrada, salida: r.uso.salida, coste_usd: c, quitadas: limpieza.quitadas })
       listo = { informe, limpieza }
-      if (limpieza.quitadas >= QUITADAS_PARA_REINTENTAR && f.intentos < MAX_INTENTOS) reintentable = true
+      if (limpieza.quitadas >= QUITADAS_PARA_REINTENTAR && intentosHechos < MAX_INTENTOS) reintentable = true
     }
   }
   const comunes = { intentos_detalle: intentos, tokens_entrada: tokensE, tokens_salida: tokensS, coste_usd: coste }
 
   // ¿Un reintento? (como mucho uno). Primero se "reserva" el lote para que dos consultas a la vez no
   // creen dos lotes (y no se pague dos veces).
-  if (reintentable && f.intentos < MAX_INTENTOS && f.cifras?.paquete) {
+  if (reintentable && intentosHechos < MAX_INTENTOS && f.cifras?.paquete) {
     const reserva = `reintentando:${f.lote_id}`
-    if (!(await o.almacen.actualizarSi(f.id, f.lote_id, { ...comunes, lote_id: reserva, intentos: f.intentos + 1 }))) return o.almacen.leer(o.id)
+    if (!(await o.almacen.actualizarSi(f.id, f.lote_id, { ...comunes, lote_id: reserva, intentos: intentosHechos + 1 }))) return o.almacen.leer(o.id)
     try {
       const paquete = JSON.parse(f.cifras.paquete) as Paquete
       const lote = await o.lotes.crear(peticionLote({ id: f.id, modelo: f.modelo, paquete, aviso: listo ? AVISO_REINTENTO : null }))
