@@ -78,6 +78,19 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
   return (
     <div className="space-y-5 px-4 pb-6 pt-2">
       <BalanceSemana sem={sem} apuestas={apuestasSemana} hoy={hoy} divisa={apuestasSemana[0]?.divisa ?? r.divisa} sp={sp} />
+      <Link
+        href="/analisis/informe"
+        data-tarjeta-informe=""
+        className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 py-3"
+      >
+        <span className="min-w-0">
+          <span className="block font-semibold">Informe con IA</span>
+          <span className="block text-sm text-muted">Patrones de todas tus apuestas resueltas, bajo demanda</span>
+        </span>
+        <span aria-hidden="true" className="text-muted">
+          →
+        </span>
+      </Link>
 
       <div className="flex items-center gap-3 pt-1" aria-hidden="true">
         <span className="h-px flex-1 bg-border" />
