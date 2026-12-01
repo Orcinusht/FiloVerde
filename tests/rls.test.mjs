@@ -1078,3 +1078,75 @@ test('La migración de API-Football se puede pegar dos veces sin errores', async
   assert.equal(rows[0].n, 16)
   await como(ANA, async (tx) => assert.equal(await cuantas(tx, 'api_futbol_dias'), 1, 'los datos siguen'))
 })
+
+// ---------- Informe con IA (informes_ia) ----------
+const nuevoInforme = (tx, extra = '') =>
+  tx.query(`insert into informes_ia (modelo, version_prompt, n_apuestas${extra ? ', estado' : ''}) values ('claude-opus-5-5', 1, 10${extra ? `, '${extra}'` : ''}) returning id`)
+
+test('Informe con IA: cada usuario solo ve y cambia sus informes; visitante sin acceso; no se pueden borrar filas', async () => {
+  let id
+  await como(ANA, async (tx) => {
+    id = (await nuevoInforme(tx)).rows[0].id
+    await tx.query(`update informes_ia set estado = 'listo', contenido = '{"resumen":"x"}' where id = $1`, [id])
+  })
+  await como(BETO, async (tx) => {
+    assert.equal(await cuantas(tx, 'informes_ia'), 0, 'Beto no ve los informes de Ana')
+    const r = await tx.query(`update informes_ia set contenido = null where id = $1`, [id])
+    assert.equal(r.affectedRows, 0, 'Beto no cambia el de Ana')
+    await assert.rejects(tx.query(`insert into informes_ia (user_id, modelo, version_prompt) values ($1, 'x', 1)`, [ANA]), 'Beto no crea a nombre de Ana')
+  })
+  await assert.rejects(como(null, (tx) => tx.query(`select * from informes_ia`)), 'visitante sin acceso')
+  await como(ANA, async (tx) => {
+    await assert.rejects(tx.query(`delete from informes_ia where id = $1`, [id]), 'sin permiso de borrar filas')
+  })
+  await como(ANA, async (tx) => {
+    await assert.rejects(tx.query(`update informes_ia set coste_usd = 1, user_id = $2 where id = $1`, [id, BETO]), 'user_id no se cambia')
+  })
+  await como(ANA, async (tx) => {
+    // Borrar = vaciar el contenido; no se puede "desborrar"
+    await tx.query(`update informes_ia set borrado = true, contenido = null, cifras = null where id = $1`, [id])
+  })
+  await como(ANA, async (tx) => {
+    await assert.rejects(tx.query(`update informes_ia set borrado = false where id = $1`, [id]))
+  })
+  await como(ANA, async (tx) => {
+    await assert.rejects(tx.query(`update informes_ia set contenido = '{}' where id = $1`, [id]), 'borrado sin contenido')
+  })
+})
+
+test('Informe con IA: un solo "generando" a la vez y como mucho 3 al día (también contando los borrados)', async () => {
+  const CARLA = '00000000-0000-0000-0000-0000000000c1'
+  await db.query(`insert into auth.users (id, email) values ($1, 'carla@test')`, [CARLA])
+  await como(CARLA, async (tx) => {
+    await nuevoInforme(tx)
+  })
+  await como(CARLA, async (tx) => {
+    await assert.rejects(nuevoInforme(tx), /informes_ia_uno_generando|duplicate/, 'doble toque')
+  })
+  await como(CARLA, async (tx) => {
+    await tx.query(`update informes_ia set estado = 'error', error = 'x'`)
+    await nuevoInforme(tx, 'listo')
+    await nuevoInforme(tx, 'listo')
+    await tx.query(`update informes_ia set borrado = true, contenido = null, cifras = null`)
+  })
+  await como(CARLA, async (tx) => {
+    await assert.rejects(nuevoInforme(tx), /3 informes hoy/, 'cuarto del día')
+  })
+  // Ayer no cuenta
+  await db.query(`update informes_ia set created_at = now() - interval '2 days' where user_id = $1`, [CARLA])
+  await como(CARLA, async (tx) => {
+    await nuevoInforme(tx)
+  })
+  await db.query(`delete from auth.users where id = $1`, [CARLA])
+  const { rows } = await db.query(`select count(*)::int n from informes_ia where user_id = $1`, [CARLA])
+  assert.equal(rows[0].n, 0, 'borrar la cuenta borra sus informes')
+})
+
+test('La migración del informe con IA se puede pegar dos veces sin errores', async () => {
+  const sql = readFileSync(join(ROOT, 'supabase/migrations/20261201000001_informe_ia.sql'), 'utf8')
+  await db.exec(sql)
+  await db.exec(sql)
+  const { rows } = await db.query(`select count(*)::int n from pg_policies where tablename = 'informes_ia'`)
+  assert.equal(rows[0].n, 3)
+  await como(ANA, async (tx) => assert.equal(await cuantas(tx, 'informes_ia'), 1, 'los datos siguen'))
+})
