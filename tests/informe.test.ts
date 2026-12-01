@@ -323,7 +323,8 @@ function almacenFalso() {
     },
     async leer(id) {
       const f = filas.get(id)
-      return f ? structuredClone(f) : null
+      // Como Supabase: los numéricos pueden llegar como texto.
+      return f ? (structuredClone({ ...f, coste_usd: f.coste_usd == null ? null : String(f.coste_usd) }) as unknown as FilaInforme) : null
     },
     async actualizarSi(id, lote, cambios) {
       const f = filas.get(id)
@@ -420,7 +421,7 @@ test('flujo: informe a medias (cortado) → UN reintento automático; el coste d
   assert.equal(f!.estado, 'listo')
   assert.equal(f!.intentos_detalle.length, 2)
   assert.deepEqual(f!.intentos_detalle.map((x) => x.resultado), ['incompleto', 'ok'])
-  assert.equal(f!.coste_usd, 2 * coste('', uso))
+  assert.equal(Number(f!.coste_usd), 2 * coste('', uso))
   assert.equal(lotes.creados.length, 2)
 })
 
@@ -434,7 +435,7 @@ test('flujo: cortado dos veces → error claro (sin un tercer intento) y con el 
   assert.equal(f!.estado, 'error')
   assert.match(f!.error!, /cortado/)
   assert.equal(lotes.creados.length, 2)
-  assert.equal(f!.coste_usd, 2 * coste('', uso))
+  assert.equal(Number(f!.coste_usd), 2 * coste('', uso))
 })
 
 test('flujo: muchas frases con cifras no comprobables → un reintento con aviso; si vuelve a pasar, se guarda marcando lo quitado', async () => {
