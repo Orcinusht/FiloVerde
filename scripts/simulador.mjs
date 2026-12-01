@@ -613,6 +613,36 @@ for (const r of Object.values(RESPUESTAS)) {
 }
 let cola = []
 let cacheCaliente = 0
+let colaInforme = []
+const lotes = new Map()
+const ESPERA_LOTE_MS = 2500
+// Informe con IA simulado: cita referencias que EXISTEN en el paquete (y [A1]). "informe_cifras"
+// escribe dígitos sin referencia (el código debe quitar esas frases); "informe_cortado" sale cortado.
+function textoInforme(l) {
+  if (l.modo === 'comprobacion') return 'OK'
+  if (l.modo === 'informe_cortado') return '{"resumen": ["Tu yield'
+  const p = JSON.parse(l.paquete.replace(/^<paquete>|<\/paquete>$/g, ''))
+  const g = p.grupos[0]?.ref
+  const malas = l.modo === 'informe_cifras' ? ['Ganas 25 euros al mes.', 'Haces 3 apuestas al día.', 'El 60 % son combinadas.', 'Tu cuota media es 2,1.'] : []
+  const h = (titulo) => (g ? [{ titulo, texto: `Se ve en {${g}.etiqueta}: yield {${g}.yield} frente a {${g}.yield_resto}.`, evidencia: p.cifras[`${g}.fuerza`], n_ref: `${g}.n` }] : [])
+  return JSON.stringify({
+    resumen: [`Has analizado {t.n} apuestas resueltas con un beneficio de {t.beneficio} y un yield de {t.yield}.`, 'Mira por ejemplo la [A1].', ...malas],
+    diagnostico: { texto: 'Tu acierto real es {az.acierto_real} frente a {az.acierto_esperado} según tus cuotas: {az.compatible_azar}.', compatible_con_azar: 'si' },
+    funciona: h('Lo que mejor te va'),
+    no_funciona: [],
+    patrones: h('Un patrón'),
+    tiempos: {
+      aviso_registro: 'Registras tus apuestas una mediana de {r.mediana_horas} después del inicio del partido, así que muchas medidas son estimadas.',
+      hallazgos: [{ titulo: 'Apuestas tras una pérdida', texto: 'Tras perder, tu importe relativo medio es {c.tras_p.importe_rel_medio}.', evidencia: 'anecdota', n_ref: 'c.tras_p.n', medida: 'estimado' }],
+      precipitacion_probable: 'Las sospechosas tienen un yield de {pp.sospechosas.yield}.',
+      que_mejoraria: 'Si registras al apostar se podría medir la hora real.',
+    },
+    reglas: [{ regla: 'Ponte un límite de apuestas al día', dato: 'Con {d.max_por_dia} como máximo en un día.', revisar_tras_apuestas: 50 }],
+    experimentos: [],
+    limitaciones: ['Muestra pequeña: casi todo es anécdota.'],
+    cambios_desde_anterior: p.cifras['cambio.n_nuevas'] ? 'Desde el último informe hay {cambio.n_nuevas} apuestas nuevas.' : null,
+  })
+}
 export const llamadasIA = []
 
 createServer(async (req, res) => {
@@ -670,6 +700,57 @@ createServer(async (req, res) => {
   if (url.pathname === '/__llamadas') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     return res.end(JSON.stringify(llamadasIA))
+  }
+  // ---------- API de lotes (informe con IA y "Comprobar lotes") ----------
+  if (url.pathname === '/__cola_informe') {
+    colaInforme = JSON.parse(cuerpo)
+    return res.writeHead(204).end()
+  }
+  if (url.pathname === '/__lotes') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    return res.end(JSON.stringify([...lotes.values()].map((l) => ({ id: l.id, modo: l.modo, sistema: l.sistema, paquete: l.paquete, aviso: l.aviso, model: l.model, effort: l.effort, formato: l.formato }))))
+  }
+  if (url.pathname.startsWith('/v1/messages/batches')) {
+    const partes = url.pathname.split('/').filter(Boolean) // v1, messages, batches, id?, results?
+    const ahora = Date.now()
+    const estado = (l) => ({
+      id: l.id, type: 'message_batch', processing_status: ahora - l.creado >= ESPERA_LOTE_MS ? 'ended' : 'in_progress',
+      request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 },
+      created_at: new Date(l.creado).toISOString(), ended_at: ahora - l.creado >= ESPERA_LOTE_MS ? new Date(l.creado + ESPERA_LOTE_MS).toISOString() : null,
+      expires_at: new Date(l.creado + 86400000).toISOString(), archived_at: null, cancel_initiated_at: null,
+      results_url: ahora - l.creado >= ESPERA_LOTE_MS ? `http://localhost:54322/v1/messages/batches/${l.id}/results` : null,
+    })
+    if (req.method === 'POST' && partes.length === 3) {
+      const b = JSON.parse(cuerpo)
+      const r = b.requests[0]
+      const textos = r.params.messages[0].content.map((c) => c.text)
+      const l = {
+        id: `msgbatch_sim${String(lotes.size + 1).padStart(8, '0')}`, creado: ahora, custom: r.custom_id,
+        modo: r.custom_id === 'comprobacion' ? 'comprobacion' : (colaInforme.shift() ?? 'informe_ok'),
+        sistema: String(r.params.system ?? ''), paquete: textos[0] ?? '', aviso: textos.length > 2, model: r.params.model,
+        effort: r.params.output_config?.effort, formato: r.params.output_config?.format?.type,
+      }
+      lotes.set(l.id, l)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify(estado(l)))
+    }
+    const l = lotes.get(partes[3])
+    if (!l) return res.writeHead(404).end()
+    if (partes[4] === 'results') {
+      const texto = textoInforme(l)
+      const linea = {
+        custom_id: l.custom,
+        result: { type: 'succeeded', message: {
+          id: `msg_${l.id}`, type: 'message', role: 'assistant', model: l.model, content: [{ type: 'text', text: texto }],
+          stop_reason: l.modo === 'informe_cortado' ? 'max_tokens' : 'end_turn', stop_sequence: null,
+          usage: { input_tokens: 31000, output_tokens: 9000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+        } },
+      }
+      res.writeHead(200, { 'Content-Type': 'application/binary' })
+      return res.end(JSON.stringify(linea) + '\n')
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    return res.end(JSON.stringify(estado(l)))
   }
   if (url.pathname.startsWith('/v1/messages')) {
     const b = JSON.parse(cuerpo)

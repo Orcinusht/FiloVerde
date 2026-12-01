@@ -104,6 +104,12 @@ archivo o panel ponerlas).
    (con flechas a semanas anteriores), sin la nota "Solo cuentan…" ni el apartado "Evolución". Ver
    "Análisis: selector de periodo y balance de la semana". **Verificado en el móvil con la cuenta de
    email (commit 7d5b1a2).** Falta verificarlo en producción con la cuenta de Google.
+6. **Informe con IA (Opus, bajo demanda): EN LA RAMA `informe-ia`** (desde `23f888d`, 2026-12-01; migración
+   `20261201000001` **pendiente de aplicar** por el usuario; variable `ANTHROPIC_MODEL_ANALISIS` =
+   `claude-opus-5-5` en Vercel para Production y Preview, ya puesta): Análisis → tarjeta "Informe con IA" →
+   `/analisis/informe`. Paquete de datos determinista + IA que solo cita referencias, API de lotes, máx. 3
+   al día, historial con "Qué ha cambiado" y borrar. Ver "Informe con IA". Pendiente de verificar en el
+   móvil y de fusionar.
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-11-12, tras fusionar el selector de periodo y el balance semanal)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
@@ -132,13 +138,15 @@ archivo o panel ponerlas).
 6. **Fusionar casas o estrategias duplicadas** (aparcado el 2026-11-05): mover apuestas y movimientos
    de una a otra en una función de la BD; cuidado con los traspasos entre las dos. Solo si aparece un
    duplicado real (la regla de nombre único evita los de mayúsculas, tildes y espacios).
-7. **Informe con IA con Opus** (`claude-opus-5-5`; fase propia): **EN CURSO en la rama `informe-ia`** (desde
-   `23f888d`, 2026-12-01). Plan aprobado: paquete de datos determinista + IA que cita referencias (opción C),
-   API de lotes (Batches), máx. 3 al día, historial en `informes_ia` (migración `20261201000001`, **pendiente
-   de aplicar** por el usuario). Paso 0 hecho: Ajustes → Informe con IA → "Comprobar lotes". **Antes de
-   seguir hay que confirmar que `claude-opus-5-5` responde en la API de lotes** (y el coste real del primer
-   informe antes de dar por bueno el descuento del 50 %). "Hecha el" (hora real de la apuesta): APARCADO,
-   tarea aparte después del informe.
+7. **Informe con IA con Opus**: hecho en la rama `informe-ia` (ver Fases, punto 6). Falta: aplicar la
+   migración `20261201000001`, verificarlo en el móvil y fusionar. **Comprobar el coste real del primer
+   informe en la consola de Anthropic** antes de dar por bueno el descuento del 50 % de los lotes (hoy la app
+   guarda el coste al precio normal). Si el lote tarda demasiado, valorar la llamada directa.
+8. **"Hecha el" (fecha y hora reales de la apuesta)**: APARCADO el 2026-12-01, tarea aparte después del
+   informe. Propuesta: columnas `apuestas.hecha_el` (timestamptz, vacía) y `hecha_el_origen` (captura · al
+   registrar · manual); leída de la captura si la casa la muestra, "ahora" al registrar una apuesta aún
+   pendiente, editable; las antiguas, vacías. Solo da datos si se registra al apostar (hoy la mediana es
+   ~3 h después del partido).
 
 Además:
 - **Verificar en producción con la cuenta de Google** API-Football: Ajustes → "Conectada" y "Comprobar
@@ -260,6 +268,9 @@ src/
                         bloque "Por mes y por día de la semana"), controles.tsx (Selector y
                         Conmutador; FiltroFechas = las fichas de periodo de antes, que SOLO usan ya
                         Gráficas y Bankroll; todo en la dirección)
+        informe/          Informe con IA: page.tsx · informe.tsx (servidor: previa, generar, informe con sus
+                          cifras y enlaces [A12], "Qué ha cambiado", historial) · cliente.tsx (Generar con
+                          bloqueo del doble toque, "Generando…" que consulta cada 10 s, Borrar)
         detalle/          las apuestas que forman una fila (segmento o aciertos), con la tarjeta de
                           la lista, Todas/Verdes/Rojas en aciertos y páginas de 50; también las de
                           una serie de Gráficas (con ?casa= y ?volver=/graficas…, "← Gráficas") y las
@@ -272,6 +283,8 @@ src/
     api/capturas/     POST subir · transcribir/ (IA) · ver/ (sirve la imagen privada, solo en la revisión)
                       · reintentar/ (reintenta en silencio los borrados de imágenes que fallaron)
     api/exportar/     GET apuestas/, selecciones/ y bankroll/ (copia de seguridad en CSV; responder.ts = común)
+    api/informe/      POST (empieza un informe: lote de Anthropic) · [id]/ GET (estado; consulta el lote y
+                      guarda si acabó) · [id]/borrar/ POST · comprobar-lotes/ (Ajustes: prueba mínima)
     api/futbol/       POST partidos/ (busca en API-Football las selecciones de la revisión) · recordar/
                       (tras guardar: equivalencias de equipos y ligas) · comprobar/ (Ajustes: /status)
     login/            pantalla de entrada (providers.ts = proveedores, actions.ts = login en servidor)
@@ -323,6 +336,14 @@ src/
                       por mes/día y curva del saldo de Bankroll) · leer.ts (consultas
                       con la sesión, en tandas de 1000) · direccion.ts (enlaces de Análisis y del
                       detalle, y lectura de sus parámetros)
+    informe/          Informe con IA SIN claves (probado con una API simulada): paquete.ts (paquete de datos:
+                      cifras con referencia, grupos, cruces, tabla A1…; totales = Análisis "Todo") ·
+                      estadistica.ts (Wilson, yield con error, p, Benjamini-Hochberg, fuerza) · familias.ts
+                      (familias de mercado por palabras clave) · tiempos.ts (medidas de tiempo: medido o
+                      estimado; auditoría del registro) · esquema.ts (respuesta zod, frases con cifras no
+                      comprobables, trozos para mostrar) · prompt.ts (instrucciones v1 y petición del lote) ·
+                      servicio.ts (crear, avanzar, un reintento, coste; con interfaces Almacen y Lotes) ·
+                      leer.ts (tus apuestas: la lectura de Análisis + datos del partido)
     graficas/         series.ts (funciones puras: filtro de casa, curva con fecha real, una serie
                       por valor de segmento = su fila de Análisis, eje común, "Ver más") ·
                       geometria.ts (sin React: marcas del eje, color, punto más cercano al dedo)
@@ -332,6 +353,7 @@ src/
                       movimiento y su fecha) · leer.ts (casas, movimientos y apuestas, en tandas de 1000)
     supabase/         clientes de Supabase (navegador, servidor, proxy)
     server/           SOLO servidor: env.ts (claves y modelo), ia/ (Claude y precios),
+                      informe.ts (Informe con IA: tabla informes_ia con la sesión y API de lotes),
                       api-futbol.ts (API-Football con la sesión: almacén Supabase, consulta,
                       recordar al guardar, estado y "Comprobar"),
                       capturas.ts (bucket), datos.ts (lecturas de la BD), catalogo.ts y
@@ -347,6 +369,7 @@ tests/                prueba de seguridad RLS + lógica de apuestas (logica.test
                       + registro: fecha del partido y partidos conocidos (partidos.test.ts)
                       + casa de la tanda (casa-tanda.test.ts) + API-Football (api-futbol.test.ts)
                       + selector de periodo y balance de la semana (periodo-semana.test.ts)
+                      + informe con IA (informe.test.ts)
 scripts/              iconos · simulador.mjs (Supabase + Claude + API-Football falsos) · probar-local.mjs (prueba completa)
 public/               sw.js e iconos
 ```
@@ -568,8 +591,87 @@ captura que se descartaron). Bucket privado de Storage: `capturas`, con rutas
   restricción única `ligas_id_user`; borrar la liga borra la equivalencia) y `api_futbol_uso`
   (llamadas del día UTC, restantes y límite según la API, pausa tras un 429).
 
+- **Informe con IA** (migración `20261201000001`, solo aditiva y repetible): tabla `informes_ia` (una fila por
+  informe: estado `generando` · `listo` · `error`, `borrado`, nº de apuestas y rango de días, modelo,
+  `version_prompt`, `lote_id`, `intentos` (1-2), `intentos_detalle` (tokens y coste de cada intento),
+  tokens y `coste_usd` totales, `contenido` (el informe ya limpio), `cifras` (el paquete que vio la IA, el
+  mapa A1→apuesta y la instantánea para "Qué ha cambiado") y `error`). RLS: cada usuario solo lo suyo; sin
+  permisos para `anon`; inserción y cambios solo en las columnas necesarias; **sin DELETE** (Borrar = vaciar
+  `contenido` y `cifras` y marcar `borrado`, que no se puede deshacer). Índice único: **un solo
+  "generando"** por usuario. Disparador: **máximo 3 al día** (día de España, contando borrados y fallidos).
+  Borrar la cuenta borra sus informes. NO entran en el CSV (se pueden volver a generar).
+
 **Cambios en la base de datos = nueva migración** en `supabase/migrations/` (nunca editar una
 ya aplicada) + actualizar `tests/rls.test.mjs` si hay tablas nuevas.
+
+## Informe con IA (rama `informe-ia`, 2026-12-01)
+
+Análisis → tarjeta "Informe con IA" → `/analisis/informe`. Analiza TODAS las apuestas resueltas con
+`ANTHROPIC_MODEL_ANALISIS` (Opus 5.5) bajo demanda. **No da pronósticos, no elige partidos ni jugadores, no
+promete beneficios ni propone importes; nunca cambia datos.** Las "reglas" son de disciplina, con su dato y
+cuándo revisarlas.
+
+- **Auditoría de los datos de tiempo** (2026-12-01, solo lectura, cuenta con uso real: 217 apuestas
+  resueltas, todas de captura): hora del partido en 434 de 439 selecciones (fiable); `created_at` NO sirve
+  para saber cuándo se apostó (mediana 3,1 h DESPUÉS del inicio; 9 registradas antes del partido, 54 más de
+  un día después; 35 tandas en 18 días, la mayor de 29; 171 de 217 comparten el minuto, ninguna el segundo);
+  `fecha` = la del último partido (36 a las 12:00 por defecto); la captura trae la hora de la apuesta en 3 de
+  455 lecturas. 76 en directo, 52 viendo, 33 precipitadas, 0 "recuperar pérdidas", 0 con estrategia, 2 casas.
+  **Medido**: hora y día del partido, apuestas por día, partidos a la vez, casillas. **Estimado**: fin del
+  partido (inicio + duración típica: fútbol 1 h 55 min, baloncesto 2 h 15 min, tenis y otros 2 h 30 min),
+  orden en el día, anteriores, "tras una pérdida" (probable si la siguiente es en directo; posible si
+  pre-partido; ventana de 4 h), rachas. **No medible**: hora real de la apuesta, minutos antes del partido,
+  ráfagas en minutos (→ campo "Hecha el", aparcado).
+- **Paquete de datos** (`lib/informe/paquete.ts`, determinista): cifras con referencia (`t.*` totales con
+  `resumen()` de Análisis —prueba: idénticos a "Todo"—, `az.*` acierto real frente al de las cuotas (suma de
+  1/cuota, solo ganadas/perdidas sin crédito), `g.<dimensión>.<valor>.*` y cruces `x.*` con n, importe,
+  beneficio, yield con IC 95 %, acierto con Wilson, yield del resto, diferencia, p, q (Benjamini-Hochberg) y
+  fuerza fija (sólida: q < 0,05 y n ≥ 30; indicio: p < 0,10 y n ≥ 15; si no, anécdota), `f.*` cobertura de
+  familias, `r.*` registro, `d.*` días, `c.tras_p/tras_g.*` cambios tras perder o ganar, `pp.*` precipitación
+  marcada / sospechosa / normal, `cambio.*` frente al último informe), avisos, listas y una **tabla** de una
+  fila por apuesta (`A1`, `A2`… por fecha; sin ids ni emails). Grupos de ≥ 3 apuestas; cruces de ≥ 15.
+  Dimensiones: tipo, nº de selecciones, cuota, casa, (estrategia solo si alguna la tiene; si no, aviso),
+  deporte, liga, mercado (texto), familia (contiene / toda la apuesta), mercado de jugador, directo,
+  precipitada, promoción, día de la semana, franja de inicio, importe frente a tu mediana de las 20
+  anteriores, orden en el día, apuestas ese día, tras pérdida, racha previa, partidos a la vez, fuera de patrón
+  (liga, deporte o familia < 5 % o importe ≥ 2×). **Precipitación probable**: sin la casilla y con ≥ 2 rasgos
+  (tras pérdida, directo sin ver, importe ≥ 1,5×, fuera de patrón, 5.ª o más del día, cuota ≥ 4).
+- **Familias de mercado** (`familias.ts`, ajustadas con tus 50 mercados más usados): remates a puerta,
+  remates, córners, tarjetas, faltas, goleador, estadísticas (puntos, rebotes, aces…), ambos marcan,
+  hándicap, juegos y sets, goles, resultado; el paquete lleva el % sin familia y los mercados sin familia más
+  frecuentes, y la tabla el texto real.
+- **La IA no escribe cifras** (opción C): cita `{referencia}` y `[A12]`; al guardar, el código quita (y
+  cuenta) cada frase con una referencia inexistente o con un dígito escrito a mano, y el informe lo avisa
+  ("Se han quitado N frases…"); al mostrar, cambia cada referencia por su cifra y `[A12]` por un enlace a la
+  apuesta (con `?volver=`). Hallazgos con `n_ref` inexistente: fuera.
+- **Respuesta** (`esquema.ts`, zod + salida estructurada): resumen, diagnóstico (¿compatible con el azar?),
+  lo que funciona, lo que no, patrones ocultos (con evidencia y n), tiempos y conducta (aviso de registro,
+  hallazgos medido/estimado, precipitación probable, qué se mediría mejor), reglas (≤ 8, con "revisar tras N
+  apuestas"), experimentos, limitaciones y "qué ha cambiado". Instrucciones **v1** (`prompt.ts`,
+  `VERSION_PROMPT`): esfuerzo `high`, `max_tokens` 32000, sin `fallbacks` (la API de lotes no los admite).
+- **Segundo plano con la API de lotes** (`servicio.ts`): crear = fila "generando" + lote (custom_id = id del
+  informe); la pantalla consulta cada 10 s y, al abrirla, consulta los que sigan generándose (se puede salir
+  de la app). Cambios condicionados al lote actual (dos consultas a la vez no guardan ni cobran dos veces).
+  **Como mucho un reintento automático**: respuesta cortada, rechazo, forma mala, error del servidor de
+  Anthropic o ≥ 4 frases quitadas (el reintento lleva un aviso). Coste de CADA intento en
+  `intentos_detalle`. Más de 25 h en cola → error. Errores en español; al log `[informe:…]` sin datos
+  personales. Comprobado el 2026-12-01 con "Comprobar lotes": `claude-opus-5-5` responde en lotes (110 s una
+  petición mínima).
+- **Coste**: precios oficiales de Opus 5.5 (4 $/M entrada, 20 $/M salida). Estimado por informe con 217
+  apuestas ≈ 35.000 tokens de entrada + 15.000-25.000 de salida ≈ 0,45-0,65 $ al precio normal (≈ la mitad
+  con el descuento de lotes, **sin confirmar**). La app guarda y muestra el coste **al precio normal**.
+- **Pantalla**: antes de generar, apuestas que entran, periodo, coste aproximado, informes de hoy y aviso
+  con menos de 50 apuestas (se permite). Botón con bloqueo del doble toque. Historial (fecha, nº, coste,
+  estado; "Borrado"), "Qué ha cambiado" (cifras de la app + texto de la IA) y Borrar con confirmación.
+  Ajustes → "Informe con IA": modelo, coste acumulado (también borrados y fallidos) y "Comprobar lotes"; sin
+  la variable, "Desactivado".
+- **Pruebas**: `tests/informe.test.ts` (totales = Análisis, sin ids/emails, estrategia sin datos, una apuesta,
+  vacío, estadística, familias, tras pérdida, ráfagas, cambio de hora de marzo y octubre, mismo instante de
+  registro, frases quitadas, flujo con API simulada: listo, doble consulta sin doble cobro, doble toque,
+  límite diario, error al crear, cortado → reintento, cortado dos veces → error, cifras inventadas →
+  reintento con aviso, error no reintentable, caducado), `rls.test.mjs` (cada usuario lo suyo, sin borrar
+  filas, sin desborrar, un generando, 3 al día, migración dos veces), `comprobar_rls_en_vivo.sql` (7
+  comprobaciones nuevas, 86 en total; probado sobre PGlite) y la prueba local (API de lotes simulada).
 
 ## Análisis: selector de periodo y balance de la semana (2026-11-12, rama `analisis-periodo-semana`; fusionado el 2026-11-12, PR #13)
 
@@ -1021,6 +1123,8 @@ estrategia. Error → mensaje en español y `[analisis:leer]` al log. Sin migrac
 - `API_FOOTBALL_KEY` (API-Football): **secreta**, solo servidor (`lib/server/api-futbol.ts` vía
   `configDesdeEntorno`); va solo en la cabecera de la petición, nunca en logs ni respuestas. Opcionales:
   `API_FOOTBALL_PROVIDER` (`rapidapi`) y `API_FOOTBALL_TOPE_DIARIO`.
+- `ANTHROPIC_MODEL_ANALISIS` (no es secreta: nombre del modelo del informe con IA). Sin ella, el informe
+  queda desactivado. La clave de Anthropic es la misma `ANTHROPIC_API_KEY` (solo servidor).
 - La **service role / secret key** de Supabase **nunca** va en código de navegador ni en el
   repositorio. La app no la usa.
 - Claves secretas solo en `src/lib/server/` (protegido con `import 'server-only'`) y usadas
@@ -1157,7 +1261,7 @@ código ya soporta los dos casos.
 ```bash
 npm install          # instalar dependencias (la primera vez)
 npm run dev          # arrancar en local → http://localhost:3000 (necesita .env.local)
-npm test             # prueba de seguridad RLS + lógica de apuestas + copia en CSV + análisis + bankroll + casas y estrategias + deportes y ligas + evolución + gráficas + partidos + casa de la tanda + API-Football + periodo y semana (sin Docker ni internet) · también en GitHub
+npm test             # prueba de seguridad RLS + lógica de apuestas + copia en CSV + análisis + bankroll + casas y estrategias + deportes y ligas + evolución + gráficas + partidos + casa de la tanda + API-Football + periodo y semana + informe con IA (sin Docker ni internet) · también en GitHub
 npm run probar:local # prueba COMPLETA en local con simulador de Supabase, Claude y API-Football + navegador móvil
                      # (capturas de pantalla en .prueba-local/; no usa internet ni datos reales)
 npm run lint         # revisar el código
@@ -1417,3 +1521,15 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-11-12 | Detalle de un día con la misma función que su fila (`filaDia`) | El recuento, el beneficio y la lista no pueden diferir |
 | 2026-11-12 | "Evolución" quitado (título, enlace y nota); se quedan las tablas por mes y día | Solo llevaba a Gráficas, que está en la barra inferior |
 | 2026-11-12 | **Análisis: selector de periodo y balance de la semana fusionado en `main`** (rama `analisis-periodo-semana`, PR #13, commit `dc2b9ab`) | Sin migración; verificado en el móvil con la cuenta de email; comprobaciones de la PR en verde antes de fusionar. Falta verificarlo en producción con la cuenta de Google |
+| 2026-12-01 | **Informe con IA** en la rama `informe-ia` (migración `20261201000001`) | Encargo del usuario: patrones de todas las apuestas resueltas, bajo demanda, con Opus |
+| 2026-12-01 | Auditoría de tiempos antes del plan: la hora real de la apuesta no existe (registro ~3 h después y por tandas) | Las medidas de tiempo se etiquetan "medido" o "estimado"; lo no medible se dice |
+| 2026-12-01 | Opción C: la IA cita referencias del paquete y el código pone las cifras; sin herramienta de cálculo | Imposible que invente una cifra; una sola llamada (más barata y sencilla que una herramienta con varias rondas) |
+| 2026-12-01 | Frase con cifra no comprobable: se quita y se avisa; como mucho un reintento automático, con el coste de cada intento | Petición del usuario: no descartar el informe entero |
+| 2026-12-01 | API de lotes (Batches) en vez de llamada directa | Sin límite de duración de Vercel, sobrevive a cerrar la app y cuesta menos; si tarda demasiado se valorará la directa |
+| 2026-12-01 | Coste guardado al precio normal hasta confirmar el descuento de lotes en la consola de Anthropic | Petición del usuario: no dar por bueno el 50 % sin verlo |
+| 2026-12-01 | Fuerza de la evidencia calculada por el código (sólida, indicio, anécdota) con Benjamini-Hochberg | La IA no puede vender ruido como patrón |
+| 2026-12-01 | Familias de mercado por palabras clave, con % sin clasificar y texto real en la tabla | Aproximación transparente; la IA puede avisar de clasificaciones dudosas |
+| 2026-12-01 | `informes_ia` sin DELETE: Borrar vacía el contenido; límite de 3 al día y un solo "generando" en la BD | Borrar no permite saltarse el límite ni ocultar el coste; el doble toque no crea dos informes |
+| 2026-12-01 | Informes fuera de las copias CSV | Se pueden volver a generar; textos largos sin utilidad en una hoja de cálculo |
+| 2026-12-01 | "Hecha el" (hora real de la apuesta) aparcado: tarea aparte después del informe | Decisión del usuario |
+| 2026-12-01 | `comprobar_rls_en_vivo.sql` con 7 comprobaciones del informe (86 en total) | Ver, cambiar, crear a nombre de otro, borrar filas y visitante sin sesión |

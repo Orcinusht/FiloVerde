@@ -345,6 +345,27 @@ insert into resultado
          ((select count(*) from api_futbol_dias where fecha = '1900-01-01') + (select count(*) from api_futbol_equipos where nombre_captura = 'prueba-rls')
           + (select count(*) from api_futbol_ligas where liga_api_id = 2000000000) + (select count(*) from api_futbol_uso where dia = '1900-01-01')) = 4;
 
+-- Informe con IA (informes_ia): A crea un informe de prueba (estado "error", así no choca con uno
+-- que se esté generando). Si A ya ha generado 3 hoy, la base de datos lo rechaza: también es correcto.
+do $$
+declare
+  nuevo uuid;
+begin
+  insert into informes_ia (estado, n_apuestas, modelo, version_prompt) values ('error', 0, 'PRUEBA-RLS', 0) returning id into nuevo;
+  insert into ids values ('informe', nuevo);
+  insert into resultado values (80, 'A crea su informe con IA (control)', 'creado o límite diario', 'creado', true);
+exception when others then
+  insert into resultado values (80, 'A crea su informe con IA (control)', 'creado o límite diario',
+    case when sqlerrm like '%3 informes hoy%' then 'límite diario (ya tiene 3 hoy)' else sqlerrm end, sqlerrm like '%3 informes hoy%');
+end $$;
+do $$
+begin
+  delete from informes_ia where user_id = (select a from params);
+  insert into resultado values (81, 'A borra filas de informes (solo se pueden vaciar)', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (81, 'A borra filas de informes (solo se pueden vaciar)', 'rechazado', 'rechazado', true);
+end $$;
+
 reset role;
 
 -- ---------- 2. Como B: intentar acceder a lo de A ----------
@@ -546,6 +567,20 @@ exception when others then
   insert into resultado values (77, 'B enlaza su equivalencia de liga a una liga de A', 'rechazado', 'rechazado', true);
 end $$;
 
+-- Informe con IA
+insert into resultado
+  select 82, 'B ve los informes con IA de A', '0 filas', count(*) || ' filas', count(*) = 0
+  from informes_ia where user_id = (select a from params);
+with x as (update informes_ia set contenido = '{"hack": true}'::jsonb, coste_usd = 0 where user_id = (select a from params) returning 1)
+  insert into resultado select 83, 'B cambia un informe de A', '0 filas', count(*) || ' filas', count(*) = 0 from x;
+do $$
+begin
+  insert into informes_ia (user_id, estado, modelo, version_prompt) values ((select a from params), 'error', 'HACK', 0);
+  insert into resultado values (84, 'B crea un informe a nombre de A', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (84, 'B crea un informe a nombre de A', 'rechazado', 'rechazado', true);
+end $$;
+
 reset role;
 
 -- ---------- 3. Sin sesión (visitante anónimo) ----------
@@ -563,6 +598,13 @@ begin
   insert into resultado values (78, 'Un visitante sin sesión lee la caché de API-Football', 'rechazado', 'PERMITIDO', false);
 exception when others then
   insert into resultado values (78, 'Un visitante sin sesión lee la caché de API-Football', 'rechazado', 'rechazado', true);
+end $$;
+do $$
+begin
+  perform count(*) from informes_ia;
+  insert into resultado values (85, 'Un visitante sin sesión lee informes con IA', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (85, 'Un visitante sin sesión lee informes con IA', 'rechazado', 'rechazado', true);
 end $$;
 reset role;
 
@@ -600,6 +642,13 @@ insert into resultado
          (select max(equipo_id) from api_futbol_equipos where user_id = (select a from params) and nombre_captura = 'prueba-rls') = 1
          and exists (select 1 from api_futbol_dias where user_id = (select a from params) and fecha = '1900-01-01');
 
+insert into resultado
+  select 86, 'El informe de prueba de A sigue intacto tras los intentos de B', 'sin cambios',
+         case when count(*) = 0 then 'no se creó (límite diario)' when bool_and(contenido is null) then 'sin cambios' else 'CAMBIADO' end,
+         count(*) = 0 or bool_and(contenido is null)
+  from informes_ia where id in (select v from ids where k = 'informe');
+
+delete from informes_ia where id in (select v from ids where k = 'informe');
 delete from api_futbol_dias where user_id = (select a from params) and fecha = '1900-01-01';
 delete from api_futbol_equipos where user_id = (select a from params) and nombre_captura = 'prueba-rls';
 delete from api_futbol_ligas where user_id = (select a from params) and liga_api_id = 2000000000;
