@@ -132,7 +132,13 @@ archivo o panel ponerlas).
 6. **Fusionar casas o estrategias duplicadas** (aparcado el 2026-11-05): mover apuestas y movimientos
    de una a otra en una función de la BD; cuidado con los traspasos entre las dos. Solo si aparece un
    duplicado real (la regla de nombre único evita los de mayúsculas, tildes y espacios).
-7. **Informe con IA con Opus** (`claude-opus-5-5`; fase propia, después de las mejoras del registro): sin empezar.
+7. **Informe con IA con Opus** (`claude-opus-5-5`; fase propia): **EN CURSO en la rama `informe-ia`** (desde
+   `23f888d`, 2026-12-01). Plan aprobado: paquete de datos determinista + IA que cita referencias (opción C),
+   API de lotes (Batches), máx. 3 al día, historial en `informes_ia` (migración `20261201000001`, **pendiente
+   de aplicar** por el usuario). Paso 0 hecho: Ajustes → Informe con IA → "Comprobar lotes". **Antes de
+   seguir hay que confirmar que `claude-opus-5-5` responde en la API de lotes** (y el coste real del primer
+   informe antes de dar por bueno el descuento del 50 %). "Hecha el" (hora real de la apuesta): APARCADO,
+   tarea aparte después del informe.
 
 Además:
 - **Verificar en producción con la cuenta de Google** API-Football: Ajustes → "Conectada" y "Comprobar
