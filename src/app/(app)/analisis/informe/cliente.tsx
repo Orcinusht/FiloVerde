@@ -52,10 +52,13 @@ export function GenerarInforme({ deshabilitado, motivo }: { deshabilitado: boole
 // la app no pasa nada: al volver, la pantalla vuelve a consultar.
 export function Generando({ id, desde }: { id: string; desde: string }) {
   const router = useRouter()
-  const [seg, setSeg] = useState(() => Math.max(0, Math.round((Date.now() - Date.parse(desde)) / 1000)))
+  // El contador se calcula solo en el móvil (en el servidor daría otra cifra y React avisaría).
+  const [seg, setSeg] = useState<number | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   useEffect(() => {
-    const reloj = setInterval(() => setSeg((s) => s + 1), 1000)
+    const calcular = () => setSeg(Math.max(0, Math.round((Date.now() - Date.parse(desde)) / 1000)))
+    calcular()
+    const reloj = setInterval(calcular, 1000)
     let vivo = true
     const consultar = async () => {
       const r = await fetch(`/api/informe/${id}`, { cache: 'no-store' })
@@ -74,14 +77,13 @@ export function Generando({ id, desde }: { id: string; desde: string }) {
       clearInterval(reloj)
       clearInterval(t)
     }
-  }, [id, router])
-  const min = Math.floor(seg / 60)
+  }, [id, router, desde])
+  const min = Math.floor((seg ?? 0) / 60)
   return (
     <div role="status" data-informe-generando="" className="space-y-2 rounded-2xl border border-border bg-surface p-4">
       <p className="font-semibold">Generando el informe…</p>
       <p className="text-sm text-muted">
-        Lleva {min > 0 ? `${min} min ` : ''}
-        {seg % 60} s. Opus en la cola de lotes de Anthropic suele tardar varios minutos. Puedes salir de la app: al volver a esta pantalla seguirá donde estaba.
+        {seg == null ? '' : `Lleva ${min > 0 ? `${min} min ` : ''}${seg % 60} s. `}Opus en la cola de lotes de Anthropic suele tardar varios minutos. Puedes salir de la app: al volver a esta pantalla seguirá donde estaba.
       </p>
       {aviso && <p className="text-sm text-amber-700 dark:text-amber-400">{aviso}</p>}
     </div>
