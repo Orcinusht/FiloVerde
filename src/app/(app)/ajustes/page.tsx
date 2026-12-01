@@ -7,6 +7,7 @@ import { CosteIA } from './coste-ia'
 import { CapturasGuardadas } from './capturas-guardadas'
 import { CopiaSeguridad } from './copia-seguridad'
 import { ApiFutbol } from './api-futbol'
+import { InformeIA } from './informe-ia'
 
 export const metadata = { title: 'Ajustes · Filoverde' }
 
@@ -24,6 +25,9 @@ export default function Page() {
         </Suspense>
         <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-surface" />}>
           <ApiFutbol />
+        </Suspense>
+        <Suspense fallback={<div className="h-24 animate-pulse rounded-xl bg-surface" />}>
+          <InformeIA />
         </Suspense>
         <CopiaSeguridad />
         <section>

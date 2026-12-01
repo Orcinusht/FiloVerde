@@ -47,3 +47,11 @@ export function getApiFootballTope(porDefecto: number): number {
   const v = Number(process.env.API_FOOTBALL_TOPE_DIARIO?.trim())
   return Number.isInteger(v) && v >= 0 && v <= 100000 ? v : porDefecto
 }
+
+// ---------- Informe con IA (Opus) ----------
+// Modelo del informe en ANTHROPIC_MODEL_ANALISIS (Vercel → Settings → Environment Variables,
+// Production y Preview → Redeploy). Sin la variable, el informe queda DESACTIVADO.
+export function getAnthropicModelAnalisis(): string | null {
+  const m = process.env.ANTHROPIC_MODEL_ANALISIS?.trim()
+  return m && /^[a-z0-9.-]{3,80}$/.test(m) ? m : null
+}
