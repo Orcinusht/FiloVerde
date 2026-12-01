@@ -2068,11 +2068,12 @@ assert.equal(await pag.getByText('Se usa la fecha de la apuesta (la fecha en que
 await evo(pag).getByRole('heading', { name: 'Por mes y por día de la semana' }).waitFor()
 assert.equal(await pag.getByRole('link', { name: 'Gráficas' }).count(), 1, 'Gráficas, solo en la barra inferior')
 bien('Análisis: sin la gráfica ni las caídas; sin «Evolución» ni su enlace; quedan «Por mes y por día de la semana»')
-// Meses y días: misma cuenta que la BD (hora de España).
+// Meses y días: misma cuenta que la BD (hora de España) en los últimos 30 días (el periodo de la pantalla).
+const EN_30D = `(fecha at time zone 'Europe/Madrid')::date between (now() at time zone 'Europe/Madrid')::date - 29 and (now() at time zone 'Europe/Madrid')::date`
 const mesesBd = await sql(`select to_char(fecha at time zone 'Europe/Madrid', 'YYYY-MM') m, count(*)::int n from apuestas
-  where user_id = '${ANA.id}' and estado in ${RESUELTOS} and resultado_economico is not null group by 1 order by 1 desc`)
+  where user_id = '${ANA.id}' and estado in ${RESUELTOS} and resultado_economico is not null and ${EN_30D} group by 1 order by 1 desc`)
 const diasBd = await sql(`select extract(isodow from fecha at time zone 'Europe/Madrid')::int d, count(*)::int n from apuestas
-  where user_id = '${ANA.id}' and estado in ${RESUELTOS} and resultado_economico is not null group by 1 order by 1`)
+  where user_id = '${ANA.id}' and estado in ${RESUELTOS} and resultado_economico is not null and ${EN_30D} group by 1 order by 1`)
 const leerFilas = async (tabla) => {
   const out = []
   const filas = filasDe(pag, tabla).filter({ visible: true })
