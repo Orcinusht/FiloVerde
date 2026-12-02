@@ -104,15 +104,16 @@ archivo o panel ponerlas).
    (con flechas a semanas anteriores), sin la nota "Solo cuentan…" ni el apartado "Evolución". Ver
    "Análisis: selector de periodo y balance de la semana". **Verificado en el móvil con la cuenta de
    email (commit 7d5b1a2).** Falta verificarlo en producción con la cuenta de Google.
-6. **Informe con IA (Opus, bajo demanda): EN LA RAMA `informe-ia`** (desde `23f888d`, 2026-12-01; migración
+6. **Informe con IA (Opus, bajo demanda): FUSIONADO el 2026-12-02** (rama `informe-ia`, PR #14, commit de main
+   `8726966`; pruebas de GitHub Actions en verde; producción desplegada en Vercel; desde `23f888d`, 2026-12-01; migración
    `20261201000001` **aplicada** por el usuario (comprobado en solo lectura el 2026-12-02: tabla y 3 políticas);
    primer informe real generado en la cuenta de pruebas (8 apuestas) el 2026-12-02; pulido v2 el mismo día; variable `ANTHROPIC_MODEL_ANALISIS` =
    `claude-opus-5-5` en Vercel para Production y Preview, ya puesta): Análisis → tarjeta "Informe con IA" →
    `/analisis/informe`. Paquete de datos determinista + IA que solo cita referencias, API de lotes, máx. 3
-   al día, historial con "Qué ha cambiado" y borrar. Ver "Informe con IA". Pendiente de verificar en el
-   móvil y de fusionar.
+   al día, historial con "Qué ha cambiado" y borrar. Ver "Informe con IA". **Verificado en el móvil con la
+   cuenta de pruebas (informe v2, `fe0afba`).** Falta el primer informe real en producción con la cuenta de Google.
 
-### Pendiente (sin fase asignada salvo indicación; revisado el 2026-11-12, tras fusionar el selector de periodo y el balance semanal)
+### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
   producción con la cuenta de Google (balance: total = suma de los días; selector: Este mes, Últimos 30
   días y Todo con las mismas cifras que antes; Gráficas y Bankroll siguen igual).
@@ -139,10 +140,21 @@ archivo o panel ponerlas).
 6. **Fusionar casas o estrategias duplicadas** (aparcado el 2026-11-05): mover apuestas y movimientos
    de una a otra en una función de la BD; cuidado con los traspasos entre las dos. Solo si aparece un
    duplicado real (la regla de nombre único evita los de mayúsculas, tildes y espacios).
-7. **Informe con IA con Opus**: hecho en la rama `informe-ia` (ver Fases, punto 6), migración aplicada,
-   pulido v2 hecho. Falta: regenerar un informe en la cuenta de pruebas para comprobar la v2 y fusionar. **Comprobar el coste real del primer
-   informe en la consola de Anthropic** antes de dar por bueno el descuento del 50 % de los lotes (hoy la app
-   guarda el coste al precio normal). Si el lote tarda demasiado, valorar la llamada directa.
+7. **Informe con IA: fusionado el 2026-12-02** (PR #14). Falta: **primer informe real en producción con la
+   cuenta de Google** (~217 apuestas); **comprobar el coste real en la consola de Anthropic** antes de dar por
+   bueno el descuento del 50 % de los lotes (la app guarda el coste al precio normal); si un intento falla
+   por "forma", mirar `intentos_detalle` (campo que falló) y Vercel → Logs `[informe:forma]`; si el lote
+   tarda demasiado, valorar la llamada directa. **Pulido pendiente (tarea posterior, NO hecho):**
+   - números "(N apuestas frente a M del resto)" duplicados dentro de cada hallazgo (la IA los escribe y la
+     pantalla también los añade);
+   - "de el resto" en vez de "del resto" y hallazgos que empiezan en minúscula (la etiqueta natural empieza en
+     minúscula cuando abre la frase);
+   - frase del azar duplicada en el Diagnóstico;
+   - "Lo que no funciona" debería exigir resultado (beneficio o yield) negativo, o renombrarse a "Va peor que
+     el resto";
+   - "Todo antes del partido" debe decir que solo significa que ninguna apuesta está marcada como en directo;
+   - revisar el coste de los reintentos (el informe v2 de la cuenta de pruebas costó 0,49 $ por un primer
+     intento rechazado por "forma", sin causa conocida: el diagnóstico la dirá la próxima vez).
 8. **"Hecha el" (fecha y hora reales de la apuesta)**: APARCADO el 2026-12-01, tarea aparte después del
    informe. Propuesta: columnas `apuestas.hecha_el` (timestamptz, vacía) y `hecha_el_origen` (captura · al
    registrar · manual); leída de la captura si la casa la muestra, "ahora" al registrar una apuesta aún
@@ -682,6 +694,17 @@ cuándo revisarlas.
   `intentos_detalle`. Más de 25 h en cola → error. Errores en español; al log `[informe:…]` sin datos
   personales. Comprobado el 2026-12-01 con "Comprobar lotes": `claude-opus-5-5` responde en lotes (110 s una
   petición mínima).
+- **Diagnóstico de "forma"** (2026-12-02): el informe v2 de la cuenta de pruebas necesitó 2 intentos porque
+  el primero llegó con una forma que no pasaba la validación (no fue por cifras ni frases); como no se
+  guardaba nada más, la causa exacta se desconoce. Desde ahora, cada intento con forma inesperada guarda en
+  `intentos_detalle` (sin migración) `error_validacion` (solo nombres de campos y tipo de error, p. ej.
+  "reglas.0.ambito: invalid_value" o "json: no es JSON válido") y `fragmento` (los primeros 1.500 caracteres
+  de la respuesta). Solo lo ve el dueño (RLS) y no se muestra en pantalla; **Borrar** el informe vacía el
+  fragmento (el coste se conserva). En Vercel → Logs: `[informe:forma]` (lote, intento, campos, longitud; sin
+  texto) y `[informe:uso]` con los tipos de bloque de la respuesta. La **salida estructurada ya estaba
+  activa** (`output_config.format` con el esquema JSON del informe, compatible con la API de lotes y con el
+  razonamiento siempre activo de Opus 5.5): no hay cambio pendiente; con el diagnóstico se verá si el fallo
+  viene de la respuesta o de nuestra validación.
 - **Coste**: precios oficiales de Opus 5.5 (4 $/M entrada, 20 $/M salida). Estimado por informe con 217
   apuestas ≈ 35.000 tokens de entrada + 15.000-25.000 de salida ≈ 0,45-0,65 $ al precio normal (≈ la mitad
   con el descuento de lotes, **sin confirmar**). La app guarda y muestra el coste **al precio normal**.
@@ -1562,3 +1585,5 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-02 | **Informe con IA, pulido v2** (instrucciones v2, sin migración): etiquetas en lenguaje natural, hallazgos vacíos fuera, calidad de datos a Limitaciones, conclusión del azar como frase, n único "N frente a M del resto", "lo que funciona" solo con datos a favor, reglas e hipótesis, descriptor de cada apuesta y mercados sin cortar | Fallos vistos en el primer informe real (cuenta de pruebas, 8 apuestas) |
 | 2026-12-02 | Descriptor de las apuestas citadas puesto por el código y guardado con el informe, sin enviarlo a la IA | Ver de qué apuesta se habla sin abrirla y sin mandar nombres de partidos a la IA |
 | 2026-12-02 | El código decide "regla" o "hipótesis" (no la IA) | Con poca muestra, una regla firme basada en una anécdota engaña |
+| 2026-12-02 | Diagnóstico de respuestas con forma inesperada: campo que falló y fragmento de 1.500 caracteres en `intentos_detalle` (solo el dueño; se vacía al borrar) y `[informe:forma]` en los logs | El informe v2 de la cuenta de pruebas necesitó 2 intentos sin causa conocida |
+| 2026-12-02 | **Informe con IA fusionado en `main`** (rama `informe-ia`, PR #14, commit `8726966`) | Migración `20261201000001` ya aplicada; verificado en el móvil con la cuenta de pruebas (v2); pruebas de GitHub Actions en verde; prueba completa en el navegador con el simulador; producción desplegada en Vercel. Falta el primer informe real con la cuenta de Google |
