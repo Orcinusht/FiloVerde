@@ -15,7 +15,7 @@ import {
 import { trozos } from '@/lib/informe/esquema'
 import { POCAS_APUESTAS, type FilaInforme } from '@/lib/informe/servicio'
 import type { InformeIA } from '@/lib/informe/esquema'
-import type { Instantanea } from '@/lib/informe/paquete'
+import { FUERZA_TXT, type Instantanea } from '@/lib/informe/paquete'
 import { BorrarInforme, GenerarInforme, Generando } from './cliente'
 
 type Busqueda = Promise<Record<string, string | string[] | undefined>>
@@ -149,7 +149,8 @@ function Elegido({ f, anterior }: { f: FilaInforme; anterior: Awaited<ReturnType
   }
   const inf = f.contenido.informe
   const { valores, mapa } = f.cifras
-  const T = (t: string) => <Texto t={t} cifras={valores} mapa={mapa} id={f.id} />
+  const descriptores = f.cifras.descriptores ?? {}
+  const T = (t: string) => <Texto t={t} cifras={valores} mapa={mapa} descriptores={descriptores} id={f.id} />
   return (
     <article className="space-y-5" data-informe-listo="">
       <Caja>
@@ -160,11 +161,7 @@ function Elegido({ f, anterior }: { f: FilaInforme; anterior: Awaited<ReturnType
         <p className="mt-1 text-xs text-muted">
           Coste: {usd(f.coste_usd)} al precio normal de la API (con el descuento de lotes debería ser menor: se confirmará en la consola de Anthropic).
         </p>
-        {f.contenido.limpieza.quitadas > 0 && (
-          <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" data-frases-quitadas="">
-            Se han quitado {f.contenido.limpieza.quitadas} frases porque tenían cifras que no se podían comprobar con tus datos.
-          </p>
-        )}
+        <AvisosLimpieza m={f.contenido.limpieza.motivos} />
         <ul className="mt-3 space-y-2">
           {inf.resumen.map((r, i) => (
             <li key={i} className="text-base leading-relaxed">
@@ -183,7 +180,13 @@ function Elegido({ f, anterior }: { f: FilaInforme; anterior: Awaited<ReturnType
         </p>
       </Seccion>
 
-      <Hallazgos titulo="Lo que funciona" xs={inf.funciona} T={T} valores={valores} />
+      <Hallazgos
+        titulo="Lo que funciona"
+        xs={inf.funciona}
+        T={T}
+        valores={valores}
+        vacio="Todavía no hay nada con evidencia suficiente a favor: ningún hábito ni grupo destaca para bien con tus datos."
+      />
       <Hallazgos titulo="Lo que no funciona" xs={inf.no_funciona} T={T} valores={valores} />
       <Hallazgos titulo="Patrones ocultos" xs={inf.patrones} T={T} valores={valores} />
 
@@ -198,7 +201,7 @@ function Elegido({ f, anterior }: { f: FilaInforme; anterior: Awaited<ReturnType
                 {T(h.titulo)} <Etiqueta>{h.medida === 'medido' ? 'Medido' : 'Estimado'}</Etiqueta> <Fuerza f={h.evidencia} />
               </p>
               <p className="text-sm leading-relaxed">
-                {T(h.texto)} <span className="text-muted">(n = {valores[h.n_ref] ?? '—'})</span>
+                {T(h.texto)} <TamanoMuestra valores={valores} nRef={h.n_ref} />
               </p>
             </li>
           ))}
@@ -217,13 +220,16 @@ function Elegido({ f, anterior }: { f: FilaInforme; anterior: Awaited<ReturnType
         <ol className="list-decimal space-y-3 pl-5">
           {inf.reglas.map((r, i) => (
             <li key={i}>
-              <p className="font-semibold">
-                {T(r.regla)}
+              <p className="font-semibold" data-tipo-regla={r.tipo ?? 'regla'}>
+                <Etiqueta>{r.tipo === 'hipotesis' ? 'Hipótesis' : 'Regla'}</Etiqueta> {T(r.regla)}
               </p>
               <p className="text-sm leading-relaxed">
                 {T(r.dato)}
               </p>
-              <p className="text-xs text-muted">Revisar tras {r.revisar_tras_apuestas} apuestas más.</p>
+              <p className="text-xs text-muted">
+                {r.tipo === 'hipotesis' ? 'Aún sin datos suficientes: compruébala y ' : ''}
+                {r.tipo === 'hipotesis' ? 'revísala' : 'Revisar'} tras {r.revisar_tras_apuestas} apuestas más.
+              </p>
             </li>
           ))}
         </ol>
@@ -293,7 +299,7 @@ function QueHaCambiado({
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
           {cambiados.slice(0, 10).map(([k, g]) => (
             <li key={k}>
-              {g.etiqueta}: {ant.grupos[k].fuerza} → {g.fuerza}
+              {g.etiqueta}: {FUERZA_TXT[ant.grupos[k].fuerza]} → {FUERZA_TXT[g.fuerza]}
             </li>
           ))}
         </ul>
@@ -308,11 +314,25 @@ function QueHaCambiado({
 }
 
 type Hallazgo = InformeIA['funciona'][number]
-function Hallazgos({ titulo, xs, T, valores }: { titulo: string; xs: Hallazgo[]; T: (t: string) => ReactNode; valores: Record<string, string> }) {
+function Hallazgos({
+  titulo,
+  xs,
+  T,
+  valores,
+  vacio = 'Nada que destacar con tus datos.',
+}: {
+  titulo: string
+  xs: Hallazgo[]
+  T: (t: string) => ReactNode
+  valores: Record<string, string>
+  vacio?: string
+}) {
   return (
     <Seccion titulo={titulo}>
       {xs.length === 0 ? (
-        <p className="text-sm text-muted">Nada que destacar con tus datos.</p>
+        <p className="text-sm text-muted" data-sin-hallazgos="">
+          {vacio}
+        </p>
       ) : (
         <ul className="space-y-3">
           {xs.map((h, i) => (
@@ -321,7 +341,7 @@ function Hallazgos({ titulo, xs, T, valores }: { titulo: string; xs: Hallazgo[];
                 {T(h.titulo)} <Fuerza f={h.evidencia} />
               </p>
               <p className="text-sm leading-relaxed">
-                {T(h.texto)} <span className="text-muted">(n = {valores[h.n_ref] ?? '—'})</span>
+                {T(h.texto)} <TamanoMuestra valores={valores} nRef={h.n_ref} />
               </p>
             </li>
           ))}
@@ -331,10 +351,22 @@ function Hallazgos({ titulo, xs, T, valores }: { titulo: string; xs: Hallazgo[];
   )
 }
 
-function Texto({ t, cifras, mapa, id }: { t: string; cifras: Record<string, string>; mapa: Record<string, string>; id: string }) {
+function Texto({
+  t,
+  cifras,
+  mapa,
+  descriptores,
+  id,
+}: {
+  t: string
+  cifras: Record<string, string>
+  mapa: Record<string, string>
+  descriptores: Record<string, string>
+  id: string
+}) {
   return (
     <>
-      {trozos(t, cifras, mapa).map((x, i) =>
+      {trozos(t, cifras, mapa, descriptores).map((x, i) =>
         x.tipo === 'texto' ? (
           <span key={i}>{x.valor}</span>
         ) : x.tipo === 'cifra' ? (
@@ -349,12 +381,50 @@ function Texto({ t, cifras, mapa, id }: { t: string; cifras: Record<string, stri
             data-apuesta-ref={x.clave}
           >
             apuesta {x.clave}
+            {x.descriptor ? <span data-apuesta-descriptor=""> · {x.descriptor}</span> : null}
           </Link>
         ) : (
           <span key={i}>{x.clave}</span>
         ),
       )}
     </>
+  )
+}
+
+// Avisos de lo que el código quitó del texto de la IA (cada motivo por separado).
+function AvisosLimpieza({ m }: { m: { referencia: number; cifra: number; vacio?: number; sin_evidencia?: number; a_limitaciones?: number } }) {
+  const cifras = m.referencia + m.cifra
+  const hallazgos = (m.vacio ?? 0) + (m.sin_evidencia ?? 0)
+  const caja = 'mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200'
+  return (
+    <>
+      {cifras > 0 && (
+        <p className={caja} data-frases-quitadas="">
+          Se han quitado {cifras} {cifras === 1 ? 'frase' : 'frases'} porque tenían cifras que no se podían comprobar con tus datos.
+        </p>
+      )}
+      {hallazgos > 0 && (
+        <p className={caja} data-hallazgos-quitados="">
+          Se han quitado {hallazgos} {hallazgos === 1 ? 'hallazgo' : 'hallazgos'} sin explicación o sin datos que los respalden.
+        </p>
+      )}
+      {(m.a_limitaciones ?? 0) > 0 && (
+        <p className={caja} data-a-limitaciones="">
+          Los datos que faltan (por ejemplo, apuestas sin casa anotada) están en «Limitaciones y avisos», no como patrones.
+        </p>
+      )}
+    </>
+  )
+}
+
+// "(5 apuestas frente a 3 del resto)" en los grupos; "(n = 6 apuestas)" en el resto. Siempre igual.
+function TamanoMuestra({ valores, nRef }: { valores: Record<string, string>; nRef: string }) {
+  const comp = valores[nRef.replace(/\.n$/, '.comparacion')]
+  const n = valores[nRef]
+  return (
+    <span className="text-muted" data-tamano="">
+      ({comp ?? (n ? `n = ${n} ${n === '1' ? 'apuesta' : 'apuestas'}` : 'n = —')})
+    </span>
   )
 }
 

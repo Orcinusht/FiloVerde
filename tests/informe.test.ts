@@ -11,7 +11,7 @@ import { resumen, porcentaje, type ApuestaAnalisis } from '../src/lib/analisis/c
 import { benjaminiHochberg, fuerza, wilson, yieldConError } from '../src/lib/informe/estadistica.ts'
 import { familiaDe, esDeJugador, SIN_FAMILIA } from '../src/lib/informe/familias.ts'
 import { auditarRegistro, calcularTiempos, type ApuestaTiempo } from '../src/lib/informe/tiempos.ts'
-import { construirPaquete, eurosSigno, paraIA, type ApuestaInforme } from '../src/lib/informe/paquete.ts'
+import { MAX_MERCADO, construirPaquete, eurosSigno, frase, fuerzaDeTexto, paraIA, type ApuestaInforme } from '../src/lib/informe/paquete.ts'
 import { limpiarInforme, problemaDeFrase, trozos, type InformeIA } from '../src/lib/informe/esquema.ts'
 import { INSTRUCCIONES, VERSION_PROMPT, peticionLote } from '../src/lib/informe/prompt.ts'
 import { avanzarInforme, crearInforme, MENSAJES, type Almacen, type FilaInforme, type Lotes, type ResultadoLote } from '../src/lib/informe/servicio.ts'
@@ -111,7 +111,7 @@ test('Estrategia sin datos: se avisa en vez de analizarla; grupos con fuerza cal
   const p = construirPaquete(historial())
   assert.ok(p.avisos.some((a) => a.startsWith('Estrategia: ninguna apuesta')))
   assert.ok(!p.grupos.some((g) => g.ref.startsWith('g.estrategia.')))
-  for (const g of p.grupos) assert.equal(p.cifras[`${g.ref}.fuerza`], g.fuerza)
+  for (const g of p.grupos) assert.equal(fuerzaDeTexto(p.cifras[`${g.ref}.fuerza`]), g.fuerza)
   assert.ok(p.grupos.some((g) => g.ref.startsWith('x.tipo_familia.')), 'cruce tipo × familia')
   assert.ok('f.sin_familia_pct' in p.cifras)
 })
@@ -221,16 +221,16 @@ test('auditoría de registro: mismo instante, tandas y horas tras el partido', (
 
 // ---------- Cifras: referencias y frases ----------
 
-const cifras = { 't.yield': '-5,0 %', 't.n': '80', 'g.tipo.combinada.n': '12' }
+const cifras = { 't.yield': '-5,0 %', 't.n': '80', 'g.tipo.combinada.n': '12', 'g.tipo.combinada.signo': 'en contra', 'g.tipo.combinada.fuerza': 'indicio' }
 const mapa = { A3: 'id-3' }
 const informe = (x: Partial<InformeIA> = {}): InformeIA => ({
   resumen: ['Tu yield es {t.yield} en {t.n} apuestas.', 'Ganas 25 euros al mes.'],
   diagnostico: { texto: 'Mira la apuesta [A3]. Y la [A99].', compatible_con_azar: 'si' },
   funciona: [],
-  no_funciona: [{ titulo: 'Combinadas', texto: 'Pierden {t.yield}.', evidencia: 'indicio', n_ref: 'g.tipo.combinada.n' }],
+  no_funciona: [{ titulo: 'Combinadas', texto: 'Pierden {t.yield} frente al resto de tus apuestas.', evidencia: 'indicio', n_ref: 'g.tipo.combinada.n' }],
   patrones: [{ titulo: 'Inventado', texto: 'x', evidencia: 'solida', n_ref: 'g.no.existe.n' }],
   tiempos: { aviso_registro: 'Registras horas después.', hallazgos: [], precipitacion_probable: 'Nada {x.y}.', que_mejoraria: 'Registrar al apostar.' },
-  reglas: [{ regla: 'Para tras dos pérdidas', dato: 'Con {t.n} apuestas.', revisar_tras_apuestas: 5000 }],
+  reglas: [{ regla: 'Para tras dos pérdidas', dato: 'Con {t.n} apuestas.', n_ref: 't.n', ambito: 'conducta', revisar_tras_apuestas: 5000 }],
   experimentos: [],
   limitaciones: [],
   cambios_desde_anterior: null,
@@ -250,16 +250,16 @@ test('se quitan (y se cuentan) las frases con cifras sin referencia o referencia
   assert.equal(l.tiempos.precipitacion_probable, '')
   assert.equal(l.reglas[0].revisar_tras_apuestas, 1000, 'plazo recortado a 1000')
   assert.equal(limpieza.quitadas, 4)
-  assert.deepEqual(limpieza.motivos, { referencia: 3, cifra: 1 })
+  assert.deepEqual(limpieza.motivos, { referencia: 3, cifra: 1, vacio: 0, sin_evidencia: 0, a_limitaciones: 0 })
 })
 
 test('la IA no puede subir la fuerza que calculó el código (sí bajarla)', () => {
-  const c = { ...cifras, 'g.tipo.combinada.fuerza': 'indicio', 'g.x.n': '40', 'g.x.fuerza': 'solida' }
+  const c = { ...cifras, 'g.tipo.combinada.fuerza': 'indicio', 'g.x.n': '40', 'g.x.fuerza': 'sólida', 'g.x.signo': 'en contra' }
   const { informe: l } = limpiarInforme(
     informe({
       no_funciona: [
-        { titulo: 'Combinadas', texto: 'Pierden.', evidencia: 'solida', n_ref: 'g.tipo.combinada.n' },
-        { titulo: 'Otro', texto: 'Algo.', evidencia: 'anecdota', n_ref: 'g.x.n' },
+        { titulo: 'Combinadas', texto: 'Pierden más que el resto de tus apuestas.', evidencia: 'solida', n_ref: 'g.tipo.combinada.n' },
+        { titulo: 'Otro', texto: 'Algo pasa con este grupo concreto.', evidencia: 'anecdota', n_ref: 'g.x.n' },
       ],
       patrones: [],
     }),
@@ -280,7 +280,7 @@ test('al mostrar: cada referencia se cambia por su cifra y [A3] por un enlace a 
 })
 
 test('instrucciones: versionadas, sin pronósticos ni importes óptimos, cifras solo por referencia', () => {
-  assert.equal(VERSION_PROMPT, 1)
+  assert.equal(VERSION_PROMPT, 2)
   assert.match(INSTRUCCIONES, /No das pronósticos/)
   assert.match(INSTRUCCIONES, /No propones importes "óptimos"/)
   assert.match(INSTRUCCIONES, /NO escribas ningún número con dígitos/)
@@ -289,6 +289,127 @@ test('instrucciones: versionadas, sin pronósticos ni importes óptimos, cifras 
   assert.equal(p.params.model, 'claude-opus-5-5')
   assert.equal(p.params.output_config.format.type, 'json_schema')
   assert.ok(!('fallbacks' in p.params), 'la API de lotes no admite fallbacks')
+})
+
+// ---------- v2: pulido del informe (una prueba por punto) ----------
+
+test('1. etiquetas en lenguaje natural: nunca el nombre interno de la agrupación', () => {
+  assert.equal(frase('apuestas_dia', 'Días con 3-5 apuestas'), 'apuestas en días con 3 a 5 apuestas')
+  assert.equal(frase('cuota', '1,51 – 2,00'), 'apuestas con cuota entre 1,51 y 2,00')
+  assert.equal(frase('cuota', 'Hasta 1,50'), 'apuestas con cuota de hasta 1,50')
+  assert.equal(frase('orden_dia', '1.ª del día'), 'la primera apuesta de cada día')
+  const p = construirPaquete(historial())
+  const internos = /Apuestas ese día|Cuota total|Orden dentro del día|Tipo de apuesta|Número de selecciones|Contiene una selección|Mercados de jugador|^Directo:|:\s/
+  const etiquetas = Object.entries(p.cifras).filter(([k]) => /\.etiqueta(_resto)?$/.test(k))
+  assert.ok(etiquetas.length > 20)
+  for (const [k, v] of etiquetas) assert.ok(!internos.test(v), `${k} = "${v}"`)
+  assert.ok(etiquetas.some(([, v]) => v === 'apuestas con cuota entre 1,51 y 2,00'))
+  const ia = JSON.parse(paraIA(p))
+  assert.ok(ia.grupos.every((g: Record<string, unknown>) => !('dimension' in g) && typeof g.etiqueta === 'string'))
+  assert.match(INSTRUCCIONES, /Nunca escribas el nombre interno de una agrupación/)
+})
+
+test('2. hallazgos vacíos fuera; "sin casa anotada" va a Limitaciones, nunca como patrón', () => {
+  const p = construirPaquete([...historial(40), ...Array.from({ length: 6 }, () => ap({ casa: null }))])
+  assert.ok(!Object.keys(p.cifras).some((k) => k.startsWith('g.casa.sin')), 'no hay grupo "sin casa"')
+  assert.equal(p.cifras['q.sin_casa.n'], '6')
+  assert.ok(p.listas.calidad_de_datos.some((x) => x.ref === 'q.sin_casa.n'))
+  const c = { ...p.cifras }
+  const g = p.grupos[0].ref
+  const { informe: l, limpieza } = limpiarInforme(
+    informe({
+      resumen: [],
+      diagnostico: { texto: '', compatible_con_azar: 'si' },
+      reglas: [],
+      no_funciona: [],
+      patrones: [
+        { titulo: 'Casa sin anotar', texto: '', evidencia: 'anecdota', n_ref: 'q.sin_casa.n' },
+        { titulo: 'Algo', texto: '(n)', evidencia: 'anecdota', n_ref: `${g}.n` },
+        { titulo: '', texto: 'Explicación larga pero sin título alguno.', evidencia: 'anecdota', n_ref: `${g}.n` },
+      ],
+      limitaciones: [],
+    }),
+    c,
+    p.mapa,
+  )
+  assert.equal(l.patrones.length, 0)
+  assert.equal(limpieza.motivos.vacio, 2)
+  assert.equal(limpieza.motivos.a_limitaciones, 1)
+  assert.deepEqual(l.limitaciones, ['{q.sin_casa.n} {q.sin_casa.etiqueta}: complétalas para que el informe pueda compararlas.'])
+})
+
+test('3. la conclusión del azar es una frase completa (sin "sí"/"no" suelto)', () => {
+  const p = construirPaquete(historial())
+  assert.equal(p.cifras['az.compatible_azar'], undefined)
+  assert.match(p.cifras['az.conclusion'], /^[A-ZÁÉÍÓÚ].*\.$/)
+  assert.ok(!/^(sí|no)\b/i.test(p.cifras['az.conclusion']))
+  for (const [k, v] of Object.entries(p.cifras)) assert.ok(!/^(sí|no) ?[(:]/.test(v), `${k} = "${v}"`)
+  assert.match(INSTRUCCIONES, /\{az\.conclusion\} es una frase COMPLETA/)
+})
+
+test('4. el n de cada comparación es único: "N apuestas frente a M del resto" (y N + M = total)', () => {
+  const p = construirPaquete(historial())
+  const total = p.n
+  for (const g of p.grupos.filter((x) => x.ref.startsWith('g.'))) {
+    assert.equal(p.cifras[`${g.ref}.comparacion`], `${g.n} ${g.n === 1 ? 'apuesta' : 'apuestas'} frente a ${g.nResto} del resto`)
+    assert.equal(g.n + g.nResto, total, g.ref)
+  }
+  const primera = p.grupos.find((x) => x.etiqueta === 'la primera apuesta de cada día')!
+  const otra = p.grupos.find((x) => x.ref.startsWith('g.orden_dia.') && x !== primera)!
+  assert.equal(primera.n + primera.nResto, otra.n + otra.nResto, 'misma base en las dos caras')
+  assert.match(INSTRUCCIONES, /\{….comparacion\}/)
+})
+
+test('5. "Lo que funciona": solo grupos a favor con indicio o sólida; si no hay, queda vacía', () => {
+  const c = {
+    't.n': '80',
+    'g.a.n': '40', 'g.a.signo': 'a favor', 'g.a.fuerza': 'indicio',
+    'g.b.n': '40', 'g.b.signo': 'a favor', 'g.b.fuerza': 'anécdota',
+    'g.c.n': '40', 'g.c.signo': 'sin diferencia', 'g.c.fuerza': 'sólida',
+    'r.n': '80',
+  }
+  const hz = (n_ref: string) => ({ titulo: 'Algo', texto: 'Este grupo va mejor que el resto de tus apuestas.', evidencia: 'indicio' as const, n_ref })
+  const { informe: l, limpieza } = limpiarInforme(informe({ funciona: [hz('g.a.n'), hz('g.b.n'), hz('g.c.n'), hz('r.n')], no_funciona: [hz('g.a.n')], patrones: [] }), c, {})
+  assert.deepEqual(l.funciona.map((h) => h.n_ref), ['g.a.n'])
+  assert.equal(l.no_funciona.length, 0, 'un grupo a favor no puede estar en "no funciona"')
+  assert.equal(limpieza.motivos.sin_evidencia, 4)
+  const vacio = limpiarInforme(informe({ funciona: [hz('g.b.n')], patrones: [] }), c, {}).informe
+  assert.equal(vacio.funciona.length, 0)
+})
+
+test('6. reglas: con menos de 30 apuestas, las de conducta son hipótesis y van detrás de las de registro', () => {
+  const regla = (ambito: 'registro' | 'conducta', n_ref = 'g.a.n') => ({ regla: `Regla de ${ambito}`, dato: 'Con {t.n} apuestas.', n_ref, ambito, revisar_tras_apuestas: 20 })
+  const pocas = { 't.n': '8', 'g.a.n': '5', 'g.a.fuerza': 'sólida', 'r.n': '8' }
+  const l1 = limpiarInforme(informe({ reglas: [regla('conducta'), regla('registro', 'r.n')], patrones: [] }), pocas, {}).informe
+  assert.deepEqual(l1.reglas.map((r) => [r.ambito, r.tipo]), [['registro', 'regla'], ['conducta', 'hipotesis']])
+  assert.equal(l1.reglas[1].revisar_tras_apuestas, 20, 'se mantiene "revisar tras N"')
+  const muchas = { 't.n': '80', 'g.a.n': '40', 'g.a.fuerza': 'sólida', 'g.b.n': '5', 'g.b.fuerza': 'anécdota' }
+  const l2 = limpiarInforme(informe({ reglas: [regla('conducta'), regla('conducta', 'g.b.n')], patrones: [] }), muchas, {}).informe
+  assert.deepEqual(l2.reglas.map((r) => r.tipo), ['regla', 'hipotesis'])
+  assert.match(INSTRUCCIONES, /HIPÓTESIS/)
+})
+
+test('7. [A1] lleva un descriptor puesto por el código (evento y día) que NO va a la IA', () => {
+  const datos = [ap({ selecciones: [sel({ evento: 'Real Madrid - Barça', evento_fecha: '2026-11-05', evento_hora: '21:00' })] })]
+  const p = construirPaquete(datos)
+  assert.equal(p.descriptores.A1, 'Real Madrid - Barça · 5 nov')
+  assert.ok(!paraIA(p).includes('Real Madrid'), 'el nombre del partido no se envía a la IA')
+  const [, , apuesta] = trozos('Mira la [A1].', {}, p.mapa, p.descriptores) as { tipo: string; descriptor?: string }[]
+  assert.equal(apuesta?.descriptor, undefined)
+  const t = trozos('Mira [A1].', {}, p.mapa, p.descriptores)
+  assert.deepEqual(t[1], { tipo: 'apuesta', clave: 'A1', id: datos[0].id, descriptor: 'Real Madrid - Barça · 5 nov' })
+  const comb = construirPaquete([ap({ tipo: 'combinada', selecciones: [sel({ evento: 'A - B' }), sel({ evento: 'C - D', orden: 1 })] })])
+  assert.equal(comb.descriptores.A1, 'A - B y 1 más · 8 nov')
+})
+
+test('8. el texto del mercado ya no se corta en la tabla (y el coste extra es pequeño)', () => {
+  const largo = 'Jugador - Faltas concedidas - Otras opciones - Más de 1,5 en la primera parte'
+  const p = construirPaquete([ap({ selecciones: [sel({ mercado: largo })] })])
+  assert.ok(p.tabla.includes(largo), 'mercado completo')
+  assert.ok(MAX_MERCADO >= 100)
+  // Con tus mercados reales (≤ 45 caracteres) la tabla no crece: el límite solo evita cortar los largos.
+  const normal = paraIA(construirPaquete(historial()))
+  assert.ok(normal.length < 120_000)
 })
 
 // ---------- Flujo completo con una API de Anthropic simulada ----------

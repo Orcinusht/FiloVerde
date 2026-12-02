@@ -3505,6 +3505,17 @@ const [primeraRes] = await sql(`select id from apuestas where user_id = '${ANA.i
 assert.ok((await enlaceA1.getAttribute('href')).startsWith(`/apuestas/${primeraRes.id}?volver=`), '[A1] = la primera apuesta resuelta')
 await pag.locator('[data-aviso-registro]').waitFor()
 assert.equal(await pag.locator('[data-frases-quitadas]').count(), 0)
+// v2: descriptor junto a [A1], sin nombres internos, sin valores sueltos, n coherente, reglas e hipótesis.
+const [eventoA1] = await sql(`select s.evento from selecciones s where s.apuesta_id = '${primeraRes.id}' order by s.orden limit 1`)
+assert.ok((await pag.locator('[data-apuesta-descriptor]').first().innerText()).includes(eventoA1.evento), 'descriptor con el evento')
+assert.ok(!/Apuestas ese día:|Cuota total:|Orden dentro del día|compatible_azar|: sí \(/.test(txt), 'sin etiquetas internas ni valores sueltos')
+for (const t of await pag.locator('[data-tamano]').allInnerTexts()) assert.match(t, /^\((\d+ apuestas? frente a \d+ del resto|n = \d+ apuestas?)\)$/, t)
+assert.equal(await pag.getByText('Casa sin anotar', { exact: true }).count(), 0, 'el hallazgo vacío se quita')
+const tipos = await pag.locator('[data-tipo-regla]').evaluateAll((els) => els.map((e) => e.getAttribute('data-tipo-regla')))
+assert.deepEqual(tipos, ['regla', 'hipotesis'], 'con pocas apuestas: primero la de registro (regla) y la de conducta como hipótesis')
+const funcionaVacio = await pag.locator('[data-sin-hallazgos]').first().innerText().catch(() => '')
+assert.ok(funcionaVacio === '' || /evidencia suficiente/.test(funcionaVacio))
+bien('v2: descriptor junto a la apuesta, etiquetas naturales, n coherente, hallazgo vacío fuera y reglas/hipótesis')
 await foto('131-informe-listo')
 bien('Informe listo: cifras resueltas por el código, [A1] enlaza a la apuesta, aviso de registro en Tiempos')
 // Segundo informe: frases con cifras inventadas → UN reintento con aviso → se guarda marcando lo quitado.
