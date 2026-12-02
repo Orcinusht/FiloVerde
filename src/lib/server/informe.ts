@@ -10,7 +10,9 @@ import {
   avanzarInforme,
   crearInforme,
   LIMITE_DIARIO,
+  sinFragmentos,
   type Almacen,
+  type Intento,
   type FilaInforme,
   type Lotes,
   type ResultadoLote,
@@ -83,7 +85,13 @@ function lotes(): Lotes {
           const m = r.result.message
           const texto = m.content.find((b) => b.type === 'text')
           const u = m.usage
-          console.info('[informe:uso]', { modelo: m.model, entrada: u.input_tokens, salida: u.output_tokens, stop: m.stop_reason })
+          console.info('[informe:uso]', {
+            modelo: m.model,
+            entrada: u.input_tokens,
+            salida: u.output_tokens,
+            stop: m.stop_reason,
+            bloques: m.content.map((b) => b.type).join(','), // diagnóstico: tipos de bloque (sin contenido)
+          })
           return {
             tipo: 'ok',
             modelo: m.model,
@@ -175,9 +183,12 @@ export async function informeAnterior(supabase: SupabaseClient, userId: string, 
 
 // "Borrar": vacía el contenido y lo marca como borrado (la fila queda para el límite y el coste).
 export async function borrarInforme(supabase: SupabaseClient, userId: string, id: string): Promise<boolean> {
+  // También se vacía el texto rechazado guardado para diagnóstico (el coste de cada intento se conserva).
+  const { data: actual, error: e1 } = await supabase.from('informes_ia').select('intentos_detalle').eq('user_id', userId).eq('id', id).maybeSingle()
+  if (e1) throw e1
   const { data, error } = await supabase
     .from('informes_ia')
-    .update({ borrado: true, contenido: null, cifras: null })
+    .update({ borrado: true, contenido: null, cifras: null, intentos_detalle: sinFragmentos((actual as { intentos_detalle?: Intento[] } | null)?.intentos_detalle) })
     .eq('user_id', userId)
     .eq('id', id)
     .neq('estado', 'generando')

@@ -14,7 +14,7 @@ import { auditarRegistro, calcularTiempos, type ApuestaTiempo } from '../src/lib
 import { MAX_MERCADO, construirPaquete, eurosSigno, frase, fuerzaDeTexto, paraIA, type ApuestaInforme } from '../src/lib/informe/paquete.ts'
 import { limpiarInforme, problemaDeFrase, trozos, type InformeIA } from '../src/lib/informe/esquema.ts'
 import { INSTRUCCIONES, VERSION_PROMPT, peticionLote } from '../src/lib/informe/prompt.ts'
-import { avanzarInforme, crearInforme, MENSAJES, type Almacen, type FilaInforme, type Lotes, type ResultadoLote } from '../src/lib/informe/servicio.ts'
+import { avanzarInforme, crearInforme, interpretar, MAX_FRAGMENTO, MENSAJES, sinFragmentos, type Almacen, type FilaInforme, type Lotes, type ResultadoLote } from '../src/lib/informe/servicio.ts'
 
 // ---------- Datos de prueba ----------
 let sec = 0
@@ -599,4 +599,51 @@ test('flujo: un informe que lleva más de 25 h en cola se cierra con error', asy
   const f = await avanzarInforme({ id, almacen, lotes, coste, ahora: new Date(Date.now() + 26 * 3600_000) })
   assert.equal(f!.estado, 'error')
   assert.match(f!.error!, /24 h/)
+})
+
+test('diagnóstico: una respuesta con forma inesperada guarda el campo que falló y un fragmento; un solo reintento', async () => {
+  // Falta "ambito" en una regla y "evidencia" tiene un valor que no existe.
+  const roto = JSON.parse(bueno())
+  delete roto.reglas[0].ambito
+  roto.no_funciona[0].evidencia = 'muy fuerte'
+  const largo = JSON.stringify({ ...roto, relleno: 'x'.repeat(3000) })
+  const i = interpretar(largo, 'end_turn')
+  assert.equal(i.ok, false)
+  assert.match((i as { error: string }).error, /reglas\.0\.ambito: invalid_value/)
+  assert.match((i as { error: string }).error, /no_funciona\.0\.evidencia: invalid_value/)
+  assert.ok(!(i as { error: string }).error.includes('Pierden'), 'solo nombres de campos, sin texto')
+  assert.equal((interpretar('{"resumen": [', 'end_turn') as { error: string }).error, 'json: no es JSON válido')
+  assert.equal((interpretar(null, 'end_turn') as { error: string }).error, 'sin texto en la respuesta')
+
+  const almacen = almacenFalso()
+  const malo: ResultadoLote = { tipo: 'ok', modelo: 'm', texto: largo, stop: 'end_turn', uso }
+  const lotes = lotesFalsos([malo, malo])
+  const errores: unknown[] = []
+  const original = console.error
+  console.error = (...a: unknown[]) => errores.push(a)
+  try {
+    const { id } = (await crearInforme({ apuestas: historial(), modelo: 'm', almacen, lotes })) as { id: string }
+    await avanzarInforme({ id, almacen, lotes, coste })
+    const f = await avanzarInforme({ id, almacen, lotes, coste })
+    assert.equal(f!.estado, 'error', 'mal dos veces: error, sin tercer intento')
+    assert.equal(lotes.creados.length, 2)
+    assert.equal(f!.intentos_detalle.length, 2)
+    for (const x of f!.intentos_detalle) {
+      assert.equal(x.resultado, 'forma')
+      assert.match(x.error_validacion!, /reglas\.0\.ambito/)
+      assert.equal(x.fragmento!.length, MAX_FRAGMENTO)
+      assert.equal(x.fragmento, largo.slice(0, MAX_FRAGMENTO))
+    }
+    assert.equal(Number(f!.coste_usd), 2 * coste('', uso), 'el coste de los dos intentos se guarda')
+    // Al registro de Vercel: solo el motivo y los nombres de los campos (sin el texto).
+    const log = JSON.stringify(errores)
+    assert.match(log, /\[informe:forma\]/)
+    assert.match(log, /reglas\.0\.ambito/)
+    assert.ok(!log.includes('Pierden') && !log.includes('xxxx'))
+    // Al borrar el informe, el texto rechazado se vacía (el coste se conserva).
+    const borrado = sinFragmentos(f!.intentos_detalle)
+    assert.ok(borrado.every((x) => !('fragmento' in x) && x.error_validacion && x.coste_usd != null))
+  } finally {
+    console.error = original
+  }
 })
