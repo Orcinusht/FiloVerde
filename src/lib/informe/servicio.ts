@@ -33,7 +33,27 @@ export interface Lotes {
   consultar(loteId: string): Promise<ResultadoLote>
 }
 
-export type Intento = { lote: string; resultado: string; entrada: number; salida: number; coste_usd: number | null; quitadas?: number }
+export type Intento = {
+  lote: string
+  resultado: string
+  entrada: number
+  salida: number
+  coste_usd: number | null
+  quitadas?: number
+  // Diagnóstico de una respuesta con forma inesperada (solo lo ve el dueño; se vacía al borrar el informe):
+  error_validacion?: string // p. ej. "reglas.0.ambito: invalid_value" o "json: no es JSON válido"
+  fragmento?: string // los primeros 1.500 caracteres de la respuesta rechazada
+}
+
+export const MAX_FRAGMENTO = 1500
+
+// Al borrar un informe: el detalle de cada intento se conserva (coste), pero sin el texto rechazado.
+export const sinFragmentos = (xs: Intento[] | null | undefined): Intento[] =>
+  (xs ?? []).map((x) => {
+    const copia = { ...x }
+    delete copia.fragmento
+    return copia
+  })
 
 export type FilaInforme = {
   id: string
@@ -130,18 +150,26 @@ const guardar = (p: Paquete): CifrasGuardadas => ({
 
 // ---------- Avanzar (consultar el lote y, si acabó, guardar) ----------
 
-export function interpretar(texto: string | null, stop: string | null): { ok: true; informe: InformeIA } | { ok: false; motivo: keyof typeof MENSAJES } {
+export type Interpretado = { ok: true; informe: InformeIA } | { ok: false; motivo: keyof typeof MENSAJES; error?: string }
+
+// Qué falló, solo con NOMBRES de campos y tipos de error (nunca el texto): "reglas.0.ambito: invalid_value".
+export function interpretar(texto: string | null, stop: string | null): Interpretado {
   if (stop === 'refusal') return { ok: false, motivo: 'rechazo' }
   if (stop === 'max_tokens') return { ok: false, motivo: 'incompleto' }
-  if (!texto) return { ok: false, motivo: 'forma' }
+  if (!texto) return { ok: false, motivo: 'forma', error: 'sin texto en la respuesta' }
   let json: unknown
   try {
     json = JSON.parse(texto)
   } catch {
-    return { ok: false, motivo: 'forma' }
+    return { ok: false, motivo: 'forma', error: 'json: no es JSON válido' }
   }
   const v = esquemaInforme.safeParse(json)
-  return v.success ? { ok: true, informe: v.data } : { ok: false, motivo: 'forma' }
+  if (v.success) return { ok: true, informe: v.data }
+  const error = v.error.issues
+    .slice(0, 8)
+    .map((i) => `${i.path.join('.') || '(raíz)'}: ${i.code}`)
+    .join('; ')
+  return { ok: false, motivo: 'forma', error: error.slice(0, 500) }
 }
 
 export async function avanzarInforme(o: { id: string; almacen: Almacen; lotes: Lotes; coste: Coste; ahora?: Date }): Promise<FilaInforme | null> {
@@ -181,7 +209,13 @@ export async function avanzarInforme(o: { id: string; almacen: Almacen; lotes: L
     if (!res.ok) {
       motivoFallo = res.motivo
       reintentable = true
-      intentos.push({ lote: f.lote_id, resultado: res.motivo, entrada, salida: r.uso.salida, coste_usd: c })
+      const diag =
+        res.motivo === 'forma'
+          ? { error_validacion: res.error ?? 'forma inesperada', ...(r.texto ? { fragmento: r.texto.slice(0, MAX_FRAGMENTO) } : {}) }
+          : {}
+      // Al registro de Vercel: solo el lote, el motivo y los nombres de los campos (sin texto ni datos).
+      if (res.motivo === 'forma') console.error('[informe:forma]', { lote: f.lote_id, intento: intentosHechos, error: res.error, caracteres: r.texto?.length ?? 0 })
+      intentos.push({ lote: f.lote_id, resultado: res.motivo, entrada, salida: r.uso.salida, coste_usd: c, ...diag })
     } else {
       const { informe, limpieza } = limpiarInforme(res.informe, f.cifras?.valores ?? {}, f.cifras?.mapa ?? {})
       intentos.push({ lote: f.lote_id, resultado: 'ok', entrada, salida: r.uso.salida, coste_usd: c, quitadas: limpieza.quitadas })
