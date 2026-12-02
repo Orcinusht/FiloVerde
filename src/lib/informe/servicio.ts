@@ -57,7 +57,13 @@ export type FilaInforme = {
 }
 
 // Lo que se guarda al crear: el paquete que vio la IA (para comprobar y mostrar las cifras).
-export type CifrasGuardadas = { valores: Record<string, string>; mapa: Record<string, string>; instantanea: Instantanea; paquete: string }
+export type CifrasGuardadas = {
+  valores: Record<string, string>
+  mapa: Record<string, string>
+  descriptores?: Record<string, string> // A1 → "Evento · 5 nov" (solo pantalla; desde v2)
+  instantanea: Instantanea
+  paquete: string
+}
 export type ContenidoInforme = { informe: InformeIA; limpieza: Limpieza }
 
 export type ErrorAlmacen = 'generando' | 'limite_diario' | 'otro'
@@ -116,6 +122,7 @@ export async function crearInforme(
 const guardar = (p: Paquete): CifrasGuardadas => ({
   valores: p.cifras,
   mapa: p.mapa,
+  descriptores: p.descriptores,
   instantanea: p.instantanea,
   // El paquete exacto que vio la IA (texto), para el reintento sin volver a leer tus datos.
   paquete: JSON.stringify(p),
@@ -179,7 +186,9 @@ export async function avanzarInforme(o: { id: string; almacen: Almacen; lotes: L
       const { informe, limpieza } = limpiarInforme(res.informe, f.cifras?.valores ?? {}, f.cifras?.mapa ?? {})
       intentos.push({ lote: f.lote_id, resultado: 'ok', entrada, salida: r.uso.salida, coste_usd: c, quitadas: limpieza.quitadas })
       listo = { informe, limpieza }
-      if (limpieza.quitadas >= QUITADAS_PARA_REINTENTAR && intentosHechos < MAX_INTENTOS) reintentable = true
+      // Solo las cifras no comprobables justifican pagar un reintento (los hallazgos vacíos o sin datos
+      // a favor se quitan y se avisan, sin más).
+      if (limpieza.motivos.referencia + limpieza.motivos.cifra >= QUITADAS_PARA_REINTENTAR && intentosHechos < MAX_INTENTOS) reintentable = true
     }
   }
   const comunes = { intentos_detalle: intentos, tokens_entrada: tokensE, tokens_salida: tokensS, coste_usd: coste }

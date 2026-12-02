@@ -105,7 +105,8 @@ archivo o panel ponerlas).
    "Análisis: selector de periodo y balance de la semana". **Verificado en el móvil con la cuenta de
    email (commit 7d5b1a2).** Falta verificarlo en producción con la cuenta de Google.
 6. **Informe con IA (Opus, bajo demanda): EN LA RAMA `informe-ia`** (desde `23f888d`, 2026-12-01; migración
-   `20261201000001` **pendiente de aplicar** por el usuario; variable `ANTHROPIC_MODEL_ANALISIS` =
+   `20261201000001` **aplicada** por el usuario (comprobado en solo lectura el 2026-12-02: tabla y 3 políticas);
+   primer informe real generado en la cuenta de pruebas (8 apuestas) el 2026-12-02; pulido v2 el mismo día; variable `ANTHROPIC_MODEL_ANALISIS` =
    `claude-opus-5-5` en Vercel para Production y Preview, ya puesta): Análisis → tarjeta "Informe con IA" →
    `/analisis/informe`. Paquete de datos determinista + IA que solo cita referencias, API de lotes, máx. 3
    al día, historial con "Qué ha cambiado" y borrar. Ver "Informe con IA". Pendiente de verificar en el
@@ -138,8 +139,8 @@ archivo o panel ponerlas).
 6. **Fusionar casas o estrategias duplicadas** (aparcado el 2026-11-05): mover apuestas y movimientos
    de una a otra en una función de la BD; cuidado con los traspasos entre las dos. Solo si aparece un
    duplicado real (la regla de nombre único evita los de mayúsculas, tildes y espacios).
-7. **Informe con IA con Opus**: hecho en la rama `informe-ia` (ver Fases, punto 6). Falta: aplicar la
-   migración `20261201000001`, verificarlo en el móvil y fusionar. **Comprobar el coste real del primer
+7. **Informe con IA con Opus**: hecho en la rama `informe-ia` (ver Fases, punto 6), migración aplicada,
+   pulido v2 hecho. Falta: regenerar un informe en la cuenta de pruebas para comprobar la v2 y fusionar. **Comprobar el coste real del primer
    informe en la consola de Anthropic** antes de dar por bueno el descuento del 50 % de los lotes (hoy la app
    guarda el coste al precio normal). Si el lote tarda demasiado, valorar la llamada directa.
 8. **"Hecha el" (fecha y hora reales de la apuesta)**: APARCADO el 2026-12-01, tarea aparte después del
@@ -341,7 +342,7 @@ src/
                       estadistica.ts (Wilson, yield con error, p, Benjamini-Hochberg, fuerza) · familias.ts
                       (familias de mercado por palabras clave) · tiempos.ts (medidas de tiempo: medido o
                       estimado; auditoría del registro) · esquema.ts (respuesta zod, frases con cifras no
-                      comprobables, trozos para mostrar) · prompt.ts (instrucciones v1 y petición del lote) ·
+                      comprobables, trozos para mostrar) · prompt.ts (instrucciones v2 y petición del lote) ·
                       servicio.ts (crear, avanzar, un reintento, coste; con interfaces Almacen y Lotes) ·
                       leer.ts (tus apuestas: la lectura de Análisis + datos del partido)
     graficas/         series.ts (funciones puras: filtro de casa, curva con fecha real, una serie
@@ -647,8 +648,32 @@ cuándo revisarlas.
 - **Respuesta** (`esquema.ts`, zod + salida estructurada): resumen, diagnóstico (¿compatible con el azar?),
   lo que funciona, lo que no, patrones ocultos (con evidencia y n), tiempos y conducta (aviso de registro,
   hallazgos medido/estimado, precipitación probable, qué se mediría mejor), reglas (≤ 8, con "revisar tras N
-  apuestas"), experimentos, limitaciones y "qué ha cambiado". Instrucciones **v1** (`prompt.ts`,
-  `VERSION_PROMPT`): esfuerzo `high`, `max_tokens` 32000, sin `fallbacks` (la API de lotes no los admite).
+  apuestas"), experimentos, limitaciones y "qué ha cambiado". Instrucciones **v2** (`prompt.ts`,
+  `VERSION_PROMPT`; v1 el 2026-12-01): esfuerzo `high`, `max_tokens` 32000, sin `fallbacks` (la API de lotes
+  no los admite).
+- **Pulido v2** (2026-12-02, tras el primer informe real en la cuenta de pruebas; sin migración):
+  1. **Etiquetas en lenguaje natural** (`frase`, `fraseCruce` en `paquete.ts`): `{g….etiqueta}` = "apuestas en
+     días con 3 a 5 apuestas", "apuestas con cuota entre 1,51 y 2,00", "la primera apuesta de cada día"; la IA
+     ya no recibe el nombre interno de la agrupación (los grupos van con `etiqueta`, `n`, `n_resto`, `fuerza`,
+     `signo`).
+  2. **Hallazgos vacíos fuera** (título y al menos 4 palabras de explicación) con aviso "Se han quitado N
+     hallazgos…". **Datos que faltan** (casa, deporte, liga, mercado, cuota u hora sin anotar) ya no forman
+     grupos: van a `q.*` y a la lista `calidad_de_datos`; un hallazgo sobre ellos se pasa a Limitaciones con una
+     frase del código.
+  3. **Azar**: `az.compatible_azar` ("sí (…)") sustituido por `az.conclusion`, una frase completa.
+  4. **n único**: cada grupo trae `n_resto` y `comparacion` ("5 apuestas frente a 3 del resto"); la pantalla
+     enseña SIEMPRE esa comparación junto a cada hallazgo de grupo (y "n = X apuestas" en el resto).
+  5. **"Lo que funciona"**: solo grupos con signo "a favor" y fuerza indicio o sólida; "no funciona", solo "en
+     contra"; si no queda nada: "Todavía no hay nada con evidencia suficiente a favor…".
+  6. **Reglas**: cada una con `n_ref` y `ambito` (registro / conducta); el código marca **Hipótesis** las de
+     conducta respaldadas por una anécdota o con menos de 30 apuestas resueltas, y pone primero las de registro.
+  7. **Descriptor de cada apuesta** citada: "apuesta A1 · Real Madrid - Barça · 5 nov" (evento y día del
+     partido; "y N más" en combinadas). Lo pone el código desde tus datos (`descriptores`, guardado en `cifras`);
+     **no se envía a la IA** (la tabla que recibe no lleva nombres de partidos). Los informes anteriores a la v2
+     enseñan solo "apuesta A1".
+  8. **Mercados sin cortar** en la tabla: 120 caracteres por mercado y 300 por celda (antes 40 y 90). Con tus
+     mercados (≤ ~45 caracteres) el coste extra es de unos pocos cientos de tokens.
+  El reintento automático ya solo cuenta las frases con cifras no comprobables (no los hallazgos vacíos).
 - **Segundo plano con la API de lotes** (`servicio.ts`): crear = fila "generando" + lote (custom_id = id del
   informe); la pantalla consulta cada 10 s y, al abrirla, consulta los que sigan generándose (se puede salir
   de la app). Cambios condicionados al lote actual (dos consultas a la vez no guardan ni cobran dos veces).
@@ -1533,3 +1558,7 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-01 | Informes fuera de las copias CSV | Se pueden volver a generar; textos largos sin utilidad en una hoja de cálculo |
 | 2026-12-01 | "Hecha el" (hora real de la apuesta) aparcado: tarea aparte después del informe | Decisión del usuario |
 | 2026-12-01 | `comprobar_rls_en_vivo.sql` con 7 comprobaciones del informe (86 en total) | Ver, cambiar, crear a nombre de otro, borrar filas y visitante sin sesión |
+| 2026-12-02 | Migración `20261201000001` aplicada (comprobado en solo lectura: tabla `informes_ia` y 3 políticas) y primer informe real en la cuenta de pruebas | El flujo con la API de lotes funciona con Opus |
+| 2026-12-02 | **Informe con IA, pulido v2** (instrucciones v2, sin migración): etiquetas en lenguaje natural, hallazgos vacíos fuera, calidad de datos a Limitaciones, conclusión del azar como frase, n único "N frente a M del resto", "lo que funciona" solo con datos a favor, reglas e hipótesis, descriptor de cada apuesta y mercados sin cortar | Fallos vistos en el primer informe real (cuenta de pruebas, 8 apuestas) |
+| 2026-12-02 | Descriptor de las apuestas citadas puesto por el código y guardado con el informe, sin enviarlo a la IA | Ver de qué apuesta se habla sin abrirla y sin mandar nombres de partidos a la IA |
+| 2026-12-02 | El código decide "regla" o "hipótesis" (no la IA) | Con poca muestra, una regla firme basada en una anécdota engaña |

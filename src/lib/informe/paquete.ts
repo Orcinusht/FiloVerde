@@ -174,6 +174,113 @@ export function dimensiones(conEstrategia: boolean): Dimension[] {
   return d
 }
 
+// Valores que NO son un patrón sino un problema de calidad de datos (falta el dato): no forman grupos;
+// van al bloque de calidad para que la IA los ponga en Limitaciones.
+export const SIN_DATO_POR_DIMENSION: Record<string, string[]> = {
+  casa: ['Sin casa'],
+  estrategia: ['Sin estrategia'],
+  deporte: ['Sin dato'],
+  liga: ['Sin dato'],
+  mercado: ['Sin dato'],
+  cuota: ['Sin cuota'],
+  franja: ['Sin hora'],
+  importe_rel: ['Sin referencia (primeras o con crédito)'],
+  familia: [SIN_FAMILIA],
+  familia_unica: [SIN_FAMILIA],
+}
+export const esSinDato = (dim: string, valor: string) => (SIN_DATO_POR_DIMENSION[dim] ?? []).includes(valor)
+
+const min = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)
+const TIPO_FRASE: Record<string, string> = {
+  Simple: 'apuestas simples',
+  Combinada: 'apuestas combinadas',
+  'Mismo partido': 'apuestas de mismo partido («crear apuesta»)',
+  Sistema: 'apuestas de sistema',
+}
+const FRANJA_FRASE: Record<string, string> = {
+  'Mañana (antes de 14:00)': 'partidos que empiezan antes de las 14:00',
+  'Tarde (14:00-17:59)': 'partidos que empiezan entre las 14:00 y las 17:59',
+  'Tarde-noche (18:00-20:59)': 'partidos que empiezan entre las 18:00 y las 20:59',
+  'Noche (21:00 o más)': 'partidos que empiezan a las 21:00 o más tarde',
+}
+
+// Etiqueta en LENGUAJE NATURAL de un grupo (lo que lee el usuario). Nunca lleva el nombre interno de
+// la dimensión. Ej.: ('apuestas_dia', 'Días con 3-5 apuestas') → "apuestas en días con 3 a 5 apuestas".
+export function frase(dim: string, v: string): string {
+  const rango = (t: string) => t.replace(/(\d+)-(\d+)/, '$1 a $2')
+  switch (dim) {
+    case 'tipo':
+      return TIPO_FRASE[v] ?? `apuestas de tipo ${min(v)}`
+    case 'nsel':
+      return `apuestas de ${rango(v)}`
+    case 'cuota':
+      if (v.startsWith('Hasta ')) return `apuestas con cuota de hasta ${v.slice(6)}`
+      if (v.startsWith('Más de ')) return `apuestas con cuota de más de ${v.slice(7)}`
+      return `apuestas con cuota entre ${v.replace(' – ', ' y ')}`
+    case 'casa':
+      return `apuestas en ${v}`
+    case 'estrategia':
+      return `apuestas con la estrategia «${v}»`
+    case 'deporte':
+      return v === 'Mixto' ? 'apuestas que mezclan varios deportes' : `apuestas de ${min(v)}`
+    case 'liga': {
+      if (v === 'Varios') return 'apuestas que mezclan varias ligas'
+      const [dep, liga] = v.split(' · ')
+      return liga ? `apuestas de ${liga} (${min(dep)})` : `apuestas de ${v}`
+    }
+    case 'mercado':
+      return v === 'Varios' ? 'apuestas que mezclan varios mercados' : `apuestas del mercado «${v}»`
+    case 'familia':
+      return `apuestas con alguna selección de ${min(v)}`
+    case 'familia_unica':
+      return v === 'Varias familias' ? 'apuestas que mezclan varios tipos de mercado' : `apuestas solo de ${min(v)}`
+    case 'jugador':
+      return v === 'Con mercado de jugador' ? 'apuestas con algún mercado de jugador' : 'apuestas sin mercados de jugador'
+    case 'directo':
+      return v === 'Pre-partido' ? 'apuestas hechas antes del partido' : v === 'Directo viendo' ? 'apuestas en directo viendo el partido' : 'apuestas en directo sin ver el partido'
+    case 'precipitada':
+      return v === 'Sí' ? 'apuestas que marcaste como precipitadas' : 'apuestas no marcadas como precipitadas'
+    case 'promo':
+      return v === 'Sin promoción' ? 'apuestas sin promoción' : `apuestas con promoción (${v.replace('Promoción: ', '')})`
+    case 'dia_semana':
+      return `apuestas de partidos en ${min(v)}`
+    case 'franja':
+      return `apuestas de ${FRANJA_FRASE[v] ?? min(v)}`
+    case 'importe_rel':
+      return v.startsWith('Bajo')
+        ? 'apuestas con un importe bajo para ti (menos de 0,75 veces tu importe habitual)'
+        : v.startsWith('Alto')
+          ? 'apuestas con un importe alto para ti (1,5 veces tu importe habitual o más)'
+          : 'apuestas con tu importe habitual'
+    case 'orden_dia':
+      return v.startsWith('1.ª')
+        ? 'la primera apuesta de cada día'
+        : v.startsWith('2.ª')
+          ? 'la segunda o tercera apuesta del día'
+          : v.startsWith('4.ª')
+            ? 'la cuarta o quinta apuesta del día'
+            : 'la sexta apuesta del día o posteriores'
+    case 'apuestas_dia':
+      return `apuestas en ${min(rango(v))}`
+    case 'tras_perdida':
+      return v.endsWith('probable')
+        ? 'apuestas hechas probablemente justo después de una pérdida'
+        : v.endsWith('posible')
+          ? 'apuestas hechas posiblemente justo después de una pérdida'
+          : 'apuestas no hechas justo después de una pérdida'
+    case 'racha_previa':
+      return v === 'Sin racha' ? 'apuestas sin racha previa' : `apuestas hechas ${min(v)}`
+    case 'simultaneas':
+      return v.startsWith('Con') ? 'apuestas con otros partidos tuyos a la misma hora' : 'apuestas sin otras tuyas a la misma hora'
+    case 'fuera_patron':
+      return v === 'Fuera de patrón' ? 'apuestas fuera de tu patrón habitual' : 'apuestas dentro de tu patrón habitual'
+  }
+  return min(v)
+}
+
+// Cruce: "apuestas de mismo partido («crear apuesta»), con alguna selección de remates a puerta".
+export const fraseCruce = (a: string, va: string, b: string, vb: string) => `${frase(a, va)}, ${frase(b, vb).replace(/^apuestas /, '')}`
+
 export const CRUCES: [string, string][] = [
   ['tipo', 'familia'],
   ['tipo', 'cuota'],
@@ -185,7 +292,13 @@ export const CRUCES: [string, string][] = [
 
 // ---------- Paquete ----------
 
-export type Grupo = { ref: string; dimension: string; etiqueta: string; n: number; fuerza: Fuerza }
+export type Signo = 'a favor' | 'en contra' | 'sin diferencia'
+// `etiqueta` en lenguaje natural; `n` del grupo y `nResto` de con quién se compara.
+export type Grupo = { ref: string; etiqueta: string; n: number; nResto: number; fuerza: Fuerza; signo: Signo }
+// Fuerza escrita para leer (la IA y la pantalla) ↔ código interno.
+export const FUERZA_TXT: Record<Fuerza, string> = { solida: 'sólida', indicio: 'indicio', anecdota: 'anécdota' }
+export const fuerzaDeTexto = (t: string | undefined): Fuerza | undefined =>
+  t === 'sólida' || t === 'solida' ? 'solida' : t === 'indicio' ? 'indicio' : t === 'anécdota' || t === 'anecdota' ? 'anecdota' : undefined
 export type Instantanea = { n: number; beneficio: number; yield: number | null; acierto: number | null; grupos: Record<string, { etiqueta: string; n: number; yield: number | null; fuerza: Fuerza }> }
 
 export type Paquete = {
@@ -199,6 +312,7 @@ export type Paquete = {
   avisos: string[] // datos que la IA debe tener en cuenta (sin cifras: las cifras van en `cifras`)
   tabla: string
   mapa: Record<string, string> // A1 → id de la apuesta (NO se envía a la IA; sirve para enlazar)
+  descriptores: Record<string, string> // A1 → "Real Madrid - Barça · 5 nov" (NO se envía a la IA; solo pantalla)
   instantanea: Instantanea
 }
 
@@ -257,14 +371,24 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
   poner('az.acierto_real', pct(az.n ? az.ganadas / az.n : null))
   poner('az.acierto_esperado', pct(az.n ? az.esperadas / az.n : null))
   poner('az.z', decimal(az.z, 2))
-  poner('az.compatible_azar', az.z == null ? 'no se puede saber' : Math.abs(az.z) < 1.96 ? 'sí (diferencia dentro de lo esperable por azar)' : az.z > 0 ? 'no: aciertas más de lo que implican tus cuotas' : 'no: aciertas menos de lo que implican tus cuotas')
+  // Frase COMPLETA (se cita sola, como una oración entera), nunca un "sí"/"no" suelto.
+  poner(
+    'az.conclusion',
+    az.z == null
+      ? 'Con estos datos no se puede comparar tu acierto con el que implican tus cuotas.'
+      : Math.abs(az.z) < 1.96
+        ? 'La diferencia entre tu acierto y el que implican tus cuotas está dentro de lo esperable por azar: con estos datos no se puede descartar la suerte.'
+        : az.z > 0
+          ? 'Aciertas más de lo que implican tus cuotas, y la diferencia es mayor de lo que suele explicar el azar.'
+          : 'Aciertas menos de lo que implican tus cuotas, y la diferencia es mayor de lo que suele explicar el azar.',
+  )
   avisos.push('Acierto esperado = suma de 1/cuota de las apuestas ganadas o perdidas (sin medias, cash out ni crédito). El margen de la casa hace que el esperado salga algo alto.')
 
   // --- Grupos por dimensión y cruces ---
   const conEstrategia = ds.some((d) => d.a.estrategia)
   if (!conEstrategia) avisos.push('Estrategia: ninguna apuesta tiene estrategia, así que no se puede analizar. Dilo en el informe en vez de analizarla.')
   const dims = dimensiones(conEstrategia)
-  type Cand = { ref: string; dimension: string; etiqueta: string; dentro: Derivada[]; fuera: Derivada[] }
+  type Cand = { ref: string; etiqueta: string; etiquetaResto: string; dentro: Derivada[]; fuera: Derivada[] }
   const cands: Cand[] = []
   const valoresDe = new Map<string, Map<string, Derivada[]>>()
   for (const dim of dims) {
@@ -273,12 +397,12 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
     valoresDe.set(dim.id, g)
     const usados = new Set<string>()
     for (const [v, dentro] of g) {
-      if (dentro.length < N_MIN_GRUPO) continue
+      if (dentro.length < N_MIN_GRUPO || esSinDato(dim.id, v)) continue
       let s = slug(v)
       while (usados.has(s)) s += '_'
       usados.add(s)
       const set = new Set(dentro)
-      cands.push({ ref: `g.${dim.id}.${s}`, dimension: dim.nombre, etiqueta: v, dentro, fuera: ds.filter((d) => !set.has(d)) })
+      cands.push({ ref: `g.${dim.id}.${s}`, etiqueta: frase(dim.id, v), etiquetaResto: 'el resto de tus apuestas', dentro, fuera: ds.filter((d) => !set.has(d)) })
     }
   }
   for (const [a, b] of CRUCES) {
@@ -289,12 +413,13 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
     if (!ga || !gb || !da || !db) continue
     for (const [va, la] of ga)
       for (const [vb, lb] of gb) {
+        if (esSinDato(a, va) || esSinDato(b, vb)) continue
         const setB = new Set(lb)
         const dentro = la.filter((d) => setB.has(d))
         if (dentro.length < N_MIN_CRUCE) continue
         // Comparación dentro de la misma fila de A (p. ej. mismo partido CON remates frente a SIN).
         const fuera = la.filter((d) => !setB.has(d))
-        cands.push({ ref: `x.${a}_${b}.${slug(va)}__${slug(vb)}`, dimension: `${da.nombre} × ${db.nombre}`, etiqueta: `${va} · ${vb}`, dentro, fuera })
+        cands.push({ ref: `x.${a}_${b}.${slug(va)}__${slug(vb)}`, etiqueta: fraseCruce(a, va, b, vb), etiquetaResto: `el resto de ${frase(a, va)}`, dentro, fuera })
       }
   }
   const calc = cands.map((c) => {
@@ -311,8 +436,14 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
     const q = qs[i]
     const fz = fuerza(c.dentro.length, p, q)
     const k = c.ref
-    poner(`${k}.etiqueta`, `${c.dimension}: ${c.etiqueta}`)
+    const signo: Signo = dif == null || Math.abs(dif) < 0.0005 ? 'sin diferencia' : dif > 0 ? 'a favor' : 'en contra'
+    poner(`${k}.etiqueta`, c.etiqueta)
+    poner(`${k}.etiqueta_resto`, c.etiquetaResto)
     poner(`${k}.n`, entero(s.m.n))
+    poner(`${k}.n_resto`, entero(f.m.n))
+    // El MISMO n en todo el informe: el grupo frente a con quién se compara.
+    poner(`${k}.comparacion`, `${entero(s.m.n)} ${s.m.n === 1 ? 'apuesta' : 'apuestas'} frente a ${entero(f.m.n)} del resto`)
+    poner(`${k}.signo`, signo)
     poner(`${k}.importe`, euros(s.m.importe))
     poner(`${k}.beneficio`, eurosSigno(s.m.beneficio))
     poner(`${k}.yield`, pct(s.m.yield))
@@ -323,12 +454,12 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
     poner(`${k}.dif_yield`, puntos(dif))
     poner(`${k}.p`, pTxt(p))
     poner(`${k}.q`, pTxt(q))
-    poner(`${k}.fuerza`, fz)
-    grupos.push({ ref: k, dimension: c.dimension, etiqueta: c.etiqueta, n: s.m.n, fuerza: fz })
-    if (k.startsWith('g.')) inst.grupos[k] = { etiqueta: `${c.dimension}: ${c.etiqueta}`, n: s.m.n, yield: s.m.yield, fuerza: fz }
+    poner(`${k}.fuerza`, FUERZA_TXT[fz])
+    grupos.push({ ref: k, etiqueta: c.etiqueta, n: s.m.n, nResto: f.m.n, fuerza: fz, signo })
+    if (k.startsWith('g.')) inst.grupos[k] = { etiqueta: c.etiqueta, n: s.m.n, yield: s.m.yield, fuerza: fz }
   })
   avisos.push(
-    `Cada grupo trae: n, importe, beneficio, yield (con intervalo del 95 %), acierto (con intervalo), yield del resto, diferencia en puntos, p-valor, q-valor (corregido por ${calc.filter((x) => x.p != null).length} comparaciones) y fuerza (sólida, indicio o anécdota, calculada con reglas fijas). Los cruces "x." comparan dentro de la primera dimensión (p. ej. "Mismo partido con remates" frente a "Mismo partido sin remates").`,
+    `Cada grupo trae: etiqueta (en lenguaje natural: úsala con {….etiqueta} para nombrarlo), etiqueta_resto, n, n_resto, comparacion ("N apuestas frente a M del resto": úsala SIEMPRE que compares el grupo con el resto), signo (a favor, en contra o sin diferencia frente al resto), importe, beneficio, yield (con intervalo del 95 %), acierto (con intervalo), yield del resto, diferencia en puntos, p-valor, q-valor (corregido por ${calc.filter((x) => x.p != null).length} comparaciones) y fuerza (sólida, indicio o anécdota, calculada con reglas fijas). Los cruces "x." comparan dentro de la primera dimensión (p. ej. "Mismo partido con remates" frente a "Mismo partido sin remates").`,
   )
 
   // --- Familias de mercado: cobertura de la clasificación ---
@@ -347,6 +478,26 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
       return { texto, ref: `f.sin_familia_top.${i + 1}` }
     })
   avisos.push('Las familias de mercado se asignan por palabras clave del texto del mercado: es una aproximación. Si ves una clasificación dudosa en la tabla, dilo.')
+
+  // --- Calidad de los datos (NO son patrones: van en Limitaciones) ---
+  const faltan: [string, string, (d: Derivada) => boolean][] = [
+    ['sin_casa', 'apuestas sin casa anotada', (d) => !normalizar(d.a.casa)],
+    ['sin_deporte', 'apuestas sin deporte anotado', (d) => !normalizar(d.a.deporte)],
+    ['sin_liga', 'apuestas sin liga en ninguna selección', (d) => d.a.selecciones.every((x) => !normalizar(x.liga))],
+    ['sin_mercado', 'apuestas sin mercado en alguna selección', (d) => d.a.selecciones.some((x) => !normalizar(x.mercado))],
+    ['sin_cuota', 'apuestas sin cuota total', (d) => d.a.cuota_total == null],
+    ['sin_hora', 'apuestas sin hora de partido', (d) => !d.t.horaUltimo],
+  ]
+  listas.calidad_de_datos = faltan.flatMap(([k, texto, f]) => {
+    const n = ds.filter(f).length
+    if (!n) return []
+    poner(`q.${k}.n`, entero(n))
+    poner(`q.${k}.etiqueta`, texto)
+    return [{ texto, ref: `q.${k}.n` }]
+  })
+  avisos.push(
+    'Calidad de datos (lista "calidad_de_datos", cifras q.*): son datos que faltan, NO patrones ni hábitos. Nunca los pongas en "funciona", "no_funciona", "patrones" ni en "tiempos": van en "limitaciones" (p. ej. "{q.sin_casa.n} {q.sin_casa.etiqueta}: anótala para poder compararlas").',
+  )
 
   // --- Registro y tiempos ---
   const au = auditarRegistro(ds.map((d) => d.a), ds.map((d) => d.t))
@@ -445,7 +596,7 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
       limpio(d.a.casa, 25) || '-',
       limpio(d.a.deporte, 20) || '-',
       limpio([...new Set(d.a.selecciones.map((s) => limpio(s.liga, 30)).filter(Boolean))].join('; '), 60) || '-',
-      limpio([...new Set(d.a.selecciones.map((s) => limpio(s.mercado, 40)).filter(Boolean))].join('; '), 90) || '-',
+      limpio([...new Set(d.a.selecciones.map((s) => limpio(s.mercado, MAX_MERCADO)).filter(Boolean))].join('; '), MAX_MERCADOS_CELDA) || '-',
       d.familias.join('; '),
       d.a.cuota_total == null ? '-' : decimal(Number(d.a.cuota_total)),
       esCredito(d.a) ? `${euros(Number(d.a.importe))} (crédito)` : euros(Number(d.a.importe)),
@@ -480,13 +631,31 @@ export function construirPaquete(apuestas: ApuestaInforme[], opciones: { anterio
     avisos,
     tabla: [cab, ...filas].join('\n'),
     mapa: Object.fromEntries(ds.map((d) => [d.clave, d.a.id])),
+    descriptores: Object.fromEntries(ds.map((d) => [d.clave, descriptor(d)])),
     instantanea: inst,
   }
 }
 
-// Lo que recibe la IA: todo menos el mapa de ids y la instantánea.
+// Lo que recibe la IA: todo menos el mapa de ids, los descriptores (nombres de partidos) y la
+// instantánea. Cada grupo va con su etiqueta en lenguaje natural (nunca el nombre interno).
 export function paraIA(p: Paquete): string {
-  return JSON.stringify({ version: p.version, avisos: p.avisos, cifras: p.cifras, grupos: p.grupos, listas: p.listas, tabla: p.tabla })
+  const grupos = p.grupos.map((g) => ({ ref: g.ref, etiqueta: g.etiqueta, n: g.n, n_resto: g.nResto, fuerza: FUERZA_TXT[g.fuerza], signo: g.signo }))
+  return JSON.stringify({ version: p.version, avisos: p.avisos, cifras: p.cifras, grupos, listas: p.listas, tabla: p.tabla })
+}
+
+// Texto de los mercados en la tabla: antes 40 caracteres por mercado y 90 por celda (se cortaban, p. ej.
+// "Jugador - Faltas concedidas - Otras opciones"); ahora 120 y 300. Coste extra pequeño (ver pruebas).
+export const MAX_MERCADO = 120
+export const MAX_MERCADOS_CELDA = 300
+
+// "Real Madrid - Barça · 5 nov" (+ "y 2 más" en combinadas). Solo para la pantalla del usuario.
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic']
+export function descriptor(d: Pick<Derivada, 'a' | 't'>): string {
+  const eventos = [...new Set(d.a.selecciones.map((s) => limpio(s.evento, 60)).filter(Boolean))]
+  const [, m, dd] = d.t.dia.split('-').map(Number)
+  const dia = m && dd ? `${dd} ${MESES_CORTOS[m - 1]}` : ''
+  const ev = eventos.length ? `${eventos[0]}${eventos.length > 1 ? ` y ${eventos.length - 1} más` : ''}` : ''
+  return [ev, dia].filter(Boolean).join(' · ')
 }
 
 export type { Stats }

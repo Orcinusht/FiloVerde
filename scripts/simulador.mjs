@@ -625,20 +625,31 @@ function textoInforme(l) {
   const p = JSON.parse(l.paquete.replace(/^<paquete>|<\/paquete>$/g, ''))
   const g = p.grupos[0]?.ref
   const malas = l.modo === 'informe_cifras' ? ['Ganas 25 euros al mes.', 'Haces 3 apuestas al día.', 'El 60 % son combinadas.', 'Tu cuota media es 2,1.'] : []
-  const h = (titulo) => (g ? [{ titulo, texto: `Se ve en {${g}.etiqueta}: yield {${g}.yield} frente a {${g}.yield_resto}.`, evidencia: p.cifras[`${g}.fuerza`], n_ref: `${g}.n` }] : [])
+  const ev = (r) => ({ 'sólida': 'solida', 'anécdota': 'anecdota' })[p.cifras[`${r}.fuerza`]] ?? p.cifras[`${r}.fuerza`]
+  const h = (titulo, r = g) => (r ? [{ titulo, texto: `En {${r}.etiqueta} el yield es {${r}.yield} frente a {${r}.yield_resto} en {${r}.etiqueta_resto}.`, evidencia: ev(r), n_ref: `${r}.n` }] : [])
+  // v2: "funciona" solo con un grupo a favor (indicio o sólida); además, un hallazgo vacío y uno de
+  // datos que faltan (el código debe quitar el primero y pasar el segundo a Limitaciones).
+  const aFavor = p.grupos.find((x) => x.signo === 'a favor' && x.fuerza !== 'anécdota')?.ref
   return JSON.stringify({
     resumen: [`Has analizado {t.n} apuestas resueltas con un beneficio de {t.beneficio} y un yield de {t.yield}.`, 'Mira por ejemplo la [A1].', ...malas],
-    diagnostico: { texto: 'Tu acierto real es {az.acierto_real} frente a {az.acierto_esperado} según tus cuotas: {az.compatible_azar}.', compatible_con_azar: 'si' },
-    funciona: h('Lo que mejor te va'),
+    diagnostico: { texto: 'Tu acierto real es {az.acierto_real} frente a {az.acierto_esperado} según tus cuotas. {az.conclusion}', compatible_con_azar: 'si' },
+    funciona: aFavor ? h('Lo que mejor te va', aFavor) : [],
     no_funciona: [],
-    patrones: h('Un patrón'),
+    patrones: [
+      ...h('Un patrón'),
+      { titulo: 'Casa sin anotar', texto: '', evidencia: 'anecdota', n_ref: p.cifras['q.sin_casa.n'] ? 'q.sin_casa.n' : 't.n' },
+      ...(p.cifras['q.sin_casa.n'] ? [{ titulo: 'Apuestas sin casa', texto: 'Hay {q.sin_casa.n} apuestas sin casa anotada en tus datos.', evidencia: 'anecdota', n_ref: 'q.sin_casa.n' }] : []),
+    ],
     tiempos: {
       aviso_registro: 'Registras tus apuestas una mediana de {r.mediana_horas} después del inicio del partido, así que muchas medidas son estimadas.',
       hallazgos: [{ titulo: 'Apuestas tras una pérdida', texto: 'Tras perder, tu importe relativo medio es {c.tras_p.importe_rel_medio}.', evidencia: 'anecdota', n_ref: 'c.tras_p.n', medida: 'estimado' }],
       precipitacion_probable: 'Las sospechosas tienen un yield de {pp.sospechosas.yield}.',
       que_mejoraria: 'Si registras al apostar se podría medir la hora real.',
     },
-    reglas: [{ regla: 'Ponte un límite de apuestas al día', dato: 'Con {d.max_por_dia} como máximo en un día.', revisar_tras_apuestas: 50 }],
+    reglas: [
+      { regla: 'Ponte un límite de apuestas al día', dato: 'Con {d.max_por_dia} como máximo en un día.', n_ref: 't.n', ambito: 'conducta', revisar_tras_apuestas: 50 },
+      { regla: 'Anota la casa de cada apuesta', dato: 'Así se podrán comparar.', n_ref: 'r.n', ambito: 'registro', revisar_tras_apuestas: 20 },
+    ],
     experimentos: [],
     limitaciones: ['Muestra pequeña: casi todo es anécdota.'],
     cambios_desde_anterior: p.cifras['cambio.n_nuevas'] ? 'Desde el último informe hay {cambio.n_nuevas} apuestas nuevas.' : null,
