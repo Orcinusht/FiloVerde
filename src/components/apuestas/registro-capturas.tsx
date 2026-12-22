@@ -37,7 +37,7 @@ type Item = {
   subidas?: { ruta: string; foto: number }[]
   misma?: boolean // «Son la misma apuesta»
   // Dos capturas ya leídas que se unen: sus lecturas se descartan cuando la conjunta salga bien.
-  sustituye?: { transcripcionId: string; indice: number; ruta: string | null }[]
+  sustituye?: { transcripcionId: string; indice: number }[]
   marcas?: { dudosos: Record<string, MotivoRevision>; union: InfoUnion } // lo ya decidido en una unida
   revision?: Revision
   transcripcionId?: string | null
@@ -327,9 +327,7 @@ export function RegistroCapturas({
       const total = typeof j.total === 'number' ? j.total : revisiones.length
       const ignoradas = typeof j.ignoradas === 'number' ? j.ignoradas : 0
       const transcripcionId = (j.transcripcionId as string) ?? null
-      for (const s of item.sustituye ?? []) {
-        await descartarCaptura({ transcripcionId: s.transcripcionId, indice: s.indice, conservarImagen: true }).catch(() => null)
-      }
+      await cerrarSustituidas(item)
       const imagenes = { ruta, rutas, fotos, misma: item.misma }
       const opciones = revisiones.map((revision, i) => ({ indice: indices?.[i] ?? i, revision }))
       // Con 2 o más apuestas válidas, primero se elige cuáles guardar.
@@ -443,6 +441,7 @@ export function RegistroCapturas({
   }
 
   async function descartar(item: Item) {
+    await cerrarSustituidas(item)
     // Si otras apuestas de esta captura siguen en la cola, la imagen no se borra
     // (el servidor lo comprueba: solo se borra cuando ya no la usa nadie).
     if (!item.ruta && item.subidas?.length) await descartarCaptura({ ruta: item.subidas[0].ruta, rutas: rutasDe(item) })
@@ -468,6 +467,7 @@ export function RegistroCapturas({
     for (const x of lista) {
       const it = itemsRef.current.find((i) => i.clave === x.clave)
       if (!it) continue
+      await cerrarSustituidas(it)
       for (const indice of x.indices) {
         if (it.ruta || it.transcripcionId) {
           await descartarCaptura({ ruta: it.ruta ?? null, rutas: rutasDe(it), transcripcionId: it.transcripcionId ?? null, indice, conservarImagen: true }).catch(() => null)
@@ -523,7 +523,7 @@ export function RegistroCapturas({
       ruta: rx[0],
       rutas: [...rx, ...ry],
       fotos: [...rx.map(() => 1), ...ry.map(() => 2)],
-      sustituye: [x, y].map((i) => ({ transcripcionId: i.transcripcionId as string, indice: i.indice ?? 0, ruta: i.ruta ?? null })),
+      sustituye: [x, y].map((i) => ({ transcripcionId: i.transcripcionId as string, indice: i.indice ?? 0 })),
     }
     poner(itemsRef.current.flatMap((it) => (it.clave === x.clave ? [nuevo] : it.clave === y.clave ? [] : [it])))
     setActual(itemsRef.current.findIndex((it) => it.clave === nuevo.clave))
@@ -783,6 +783,7 @@ export function RegistroCapturas({
             item.apuestaId ? 'Guardar cambios' : siguientePendiente(estados, actual, { soloDespues: true }) != null ? 'Guardar y seguir' : 'Guardar'
           }
           onGuardada={(id, valores) => {
+            void cerrarSustituidas(item)
             actualizar(item.clave, { estado: 'guardada', apuestaId: id, guardado: valores, paso: 'lista' })
             avanzar()
           }}
@@ -868,6 +869,13 @@ export function RegistroCapturas({
   )
 }
 
+// Dos lecturas unidas en una: las sueltas se dan por descartadas (repetirlo no cambia nada), también si
+// la conjunta falla y se descarta o se rellena a mano. Así no vuelven a «sin revisar».
+async function cerrarSustituidas(it: Item) {
+  for (const s of it.sustituye ?? []) {
+    await descartarCaptura({ transcripcionId: s.transcripcionId, indice: s.indice, conservarImagen: true }).catch(() => null)
+  }
+}
 // Todas las imágenes de una captura de la cola (la primera es la principal).
 function rutasDe(it: Item): string[] {
   if (it.rutas?.length) return it.rutas
