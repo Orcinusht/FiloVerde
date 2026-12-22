@@ -112,13 +112,13 @@ archivo o panel ponerlas).
    `/analisis/informe`. Paquete de datos determinista + IA que solo cita referencias, API de lotes, máx. 3
    al día, historial con "Qué ha cambiado" y borrar. Ver "Informe con IA". **Verificado en el móvil con la
    cuenta de pruebas (informe v2, `fe0afba`).** Falta el primer informe real en producción con la cuenta de Google.
-7. **Apuestas largas ("soñadoras")** (rama `claude/dazzling-davinci-1ztwd8`, empezada el 2026-12-22; el usuario la
-   llama "Fase 4"). **Primera parte hecha, SIN fusionar y pendiente de probar en el móvil**: varias capturas de la
-   misma apuesta en una lectura, capturas muy altas sin encoger, tope de 60 selecciones y "Hecha el" (también en
-   el CSV); instrucciones v9; migración `20261222000001` (**pendiente de que la aplique el usuario: ANTES de probar
-   o fusionar**, porque el detalle y el CSV leen la columna nueva). **Segunda parte, NO empezada (esperar a que el
-   usuario pruebe la primera)**: compartir desde bet365, primero Atajo de iPhone (código personal, revocable y que
-   solo sirve para subir) y luego Android (Web Share Target). Ver "Registro: apuestas largas".
+7. **Apuestas largas ("soñadoras")** (el usuario la llama "Fase 4"). **Primera parte fusionada en `main` el
+   2026-12-22** (rama `claude/dazzling-davinci-1ztwd8`; instrucciones v9; migración `20261222000001` **aplicada**,
+   comprobado en solo lectura): varias capturas de la misma apuesta en una lectura, capturas muy altas sin
+   encoger, tope de 60 selecciones y "Hecha el" (también en el CSV). **Probada por el usuario en el móvil** (1
+   lectura unida real, sin errores, 0,0455 $). **Segunda parte, NO empezada**: compartir desde bet365, primero
+   Atajo de iPhone (código personal, revocable y que solo sirve para subir) y luego Android (Web Share Target).
+   Ver "Registro: apuestas largas".
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
@@ -163,8 +163,6 @@ archivo o panel ponerlas).
    - revisar el coste de los reintentos (el informe v2 de la cuenta de pruebas costó 0,49 $ por un primer
      intento rechazado por "forma", sin causa conocida: el diagnóstico la dirá la próxima vez).
 8. **"Hecha el"**: columna hecha en la fase 7 (apuestas largas). Sin hacer: usarla en Análisis y en el informe.
-9. **Actualizar Next.js** (avisado el 2026-12-22 por el propio Next y `npm audit`): 16.4.3 tiene avisos de
-   seguridad de gravedad moderada, corregidos en 16.5.3. Tarea aparte, con la prueba completa.
 
 Además:
 - **Verificar en producción con la cuenta de Google** API-Football: Ajustes → "Conectada" y "Comprobar
@@ -1640,3 +1638,5 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-22 | Imágenes extra dentro de `transcripciones.propuesta`, sin tabla nueva | La única migración es la columna `hecha_el`; compatible con `main` |
 | 2026-12-22 | "Sin revisar" mira las 50 lecturas más recientes (antes, las 50 más antiguas) | Con más de 50 lecturas, las pendientes nuevas no aparecían |
 | 2026-12-22 | Sin cambios en `comprobar_rls_en_vivo.sql` | `hecha_el` es una columna más de `apuestas`: la cubren sus mismas reglas RLS |
+| 2026-12-22 | **Next.js 16.4.3 → 16.5.3** en `main`, más dependencias con avisos (`npm audit`: 0) | Avisos de seguridad de gravedad moderada; sin cambios en el código de la app ni migración; prueba completa en verde (215 comprobaciones). Para volver atrás: Vercel → Deployments → el anterior → Promote / Rollback |
+| 2026-12-22 | **Apuestas largas, primera parte, fusionada en `main`** | Probada por el usuario en el móvil; migración `20261222000001` aplicada; pruebas en verde junto con Next.js 16.5.3 |
