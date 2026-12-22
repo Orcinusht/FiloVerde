@@ -15,7 +15,7 @@ import {
   type EstadoSeleccion,
   type TipoApuesta,
 } from './estados.ts'
-import { localAIso, validarDia, validarHora } from './fechas.ts'
+import { isoALocal, localAIso, validarDia, validarHora } from './fechas.ts'
 import { diaEnMadrid } from './fecha-evento.ts'
 import { instanteDelPartido, ultimoPartido, type DiaHora } from './partidos.ts'
 
@@ -58,7 +58,9 @@ import { cuotaATexto } from './cuotas.ts'
 
 export type Opcion = { id: string; nombre: string; archivada?: boolean }
 
-export const MAX_SELECCIONES = 30
+// Tope de seguridad (no de la casa): una "soñadora" grande cabe entera. Subido de 30 a 60 el
+// 2026-12-22. Si se supera, la revisión lo avisa.
+export const MAX_SELECCIONES = 60
 export const MAX_TEXTO = 200
 export const MAX_NOTAS = 2000
 
@@ -80,6 +82,10 @@ export type ValoresFormulario = {
   tipo: string
   fecha: string // día de la apuesta "2026-11-01" (hora de España); '' = hoy. La hora no se pide.
   fecha_original: string // al editar: la fecha guardada (ISO); si no se cambia el día, se conserva
+  // Cuándo se hizo DE VERDAD, si se sabe: "2026-12-03T10:52" (hora de España), "2026-12-03" (falta la
+  // hora: no se puede guardar así) o '' (sin dato). Independiente de `fecha`.
+  hecha_el: string
+  hecha_el_original: string // al editar: lo guardado (ISO); si no se cambia, se conserva tal cual
   importe: string // euros: "10,50"
   cuota_total: string
   ganancia_potencial: string // retorno total en euros
@@ -119,6 +125,7 @@ export type DatosApuesta = {
   estrategia_id: string | null
   tipo: TipoApuesta
   fecha: string | null // ISO UTC; null = ahora
+  hecha_el: string | null // ISO UTC; null = no se sabe (se envía siempre: vaciarlo lo borra)
   importe: number // céntimos
   cuota_total: number | null
   ganancia_potencial: number | null // céntimos
@@ -190,6 +197,8 @@ export function valoresVacios(): ValoresFormulario {
     tipo: 'simple',
     fecha: diaEnMadridTexto(new Date()),
     fecha_original: '',
+    hecha_el: '',
+    hecha_el_original: '',
     importe: '',
     cuota_total: '',
     ganancia_potencial: '',
@@ -255,6 +264,21 @@ export function sincronizarPromo(v: ValoresFormulario): ValoresFormulario {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+// "Hecha el": opcional. Vacío → null. Tiene que llevar día y hora, y no puede ser futura (margen de
+// 10 minutos por si el reloj del móvil va adelantado).
+export function validarHechaEl(v: string, original = '', ahora: Date = new Date()): { iso: string } | { error: string } | null {
+  const t = v.trim()
+  if (!t) return null
+  if (original && isoALocal(original) === t) return { iso: new Date(original).toISOString() }
+  if (/^T/.test(t)) return { error: 'Pon también el día (o borra la hora).' }
+  if (validarDia(t.slice(0, 10)) == null) return { error: 'Día no válido.' }
+  if (t.length === 10) return { error: 'Pon también la hora (o borra el día).' }
+  const iso = localAIso(t)
+  if (!iso) return { error: 'Fecha y hora no válidas.' }
+  if (new Date(iso).getTime() > ahora.getTime() + 10 * 60_000) return { error: 'No puede ser una fecha futura.' }
+  return { iso }
+}
+
 const texto = (v: unknown): string => (typeof v === 'string' ? v : '')
 const opcional = (v: string): string | null => {
   const t = v.trim()
@@ -313,7 +337,7 @@ export function validarFormulario(entrada: unknown): ResultadoValidacion {
   // Selecciones
   const lista = e.selecciones as ValoresSeleccion[]
   if (lista.length === 0) errores.selecciones = 'Añade al menos una selección.'
-  if (lista.length > MAX_SELECCIONES) errores.selecciones = `Máximo ${MAX_SELECCIONES} selecciones.`
+  if (lista.length > MAX_SELECCIONES) errores.selecciones = `Máximo ${MAX_SELECCIONES} selecciones por apuesta.`
   const selecciones: DatosSeleccion[] = lista.slice(0, MAX_SELECCIONES).map((s, i) => {
     const o = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>
     const campos = ['evento', 'liga', 'deporte', 'mercado', 'pronostico'] as const
@@ -440,6 +464,9 @@ export function validarFormulario(entrada: unknown): ResultadoValidacion {
   const fecha = fechaDeLaApuesta(texto(e.fecha), texto(bruto.fecha_original) || null, new Date(), ultimoPartido(selecciones))
   if (fecha === undefined) errores.fecha = 'Día no válido.'
 
+  const hechaEl = validarHechaEl(texto(e.hecha_el), texto(bruto.hecha_el_original))
+  if (hechaEl && 'error' in hechaEl) errores.hecha_el = hechaEl.error
+
   if (Object.keys(errores).length > 0) return { ok: false, errores, avisos }
 
   return {
@@ -450,6 +477,7 @@ export function validarFormulario(entrada: unknown): ResultadoValidacion {
       estrategia_id: estrategia || null,
       tipo: tipo as TipoApuesta,
       fecha: fecha ?? null,
+      hecha_el: hechaEl && 'iso' in hechaEl ? hechaEl.iso : null,
       importe: importe as number,
       cuota_total: cuotaFinal,
       ganancia_potencial: ganancia ?? null,

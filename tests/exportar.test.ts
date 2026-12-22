@@ -49,6 +49,7 @@ const apuesta = (extra: Partial<ApuestaExportar> = {}): ApuestaExportar => ({
   promo_credito: null,
   created_at: '2026-11-04T17:31:00Z',
   updated_at: '2026-11-04T17:32:00Z',
+  hecha_el: null,
   ...extra,
 })
 
@@ -256,4 +257,13 @@ test('exportar: un usuario NO obtiene datos de otro y todas las consultas filtra
   assert.ok(!sel.csv.includes('ana-'))
   assert.ok(consultas.length > 0)
   for (const q of consultas) assert.ok(q.filtros.some(([c]) => c === 'user_id'), `la consulta a ${q.tabla} filtra por user_id`)
+})
+
+test('"Hecha el": última columna, en hora de España, y vacía si no se sabe', () => {
+  const celdas = (a: ApuestaExportar) => generarCsv(COLUMNAS_APUESTAS, [a]).replace(BOM, '').trim().split('\r\n').map((l) => l.split(';'))
+  const [cab, fila] = celdas(apuesta({ hecha_el: '2026-12-03T09:52:00Z' }))
+  assert.equal(cab.at(-1), 'hecha_el')
+  assert.equal(cab.at(-2), 'modificada', 'las columnas de siempre no se mueven')
+  assert.equal(fila.at(-1), '2026-12-03 10:52')
+  assert.equal(celdas(apuesta())[1].at(-1), '')
 })

@@ -63,7 +63,7 @@ export type MotivoDuda = (typeof MOTIVOS_DUDA)[number]
 // (tipo de promoción).
 // "otra_apuesta" / "tanda" = rellenado con un partido que ya registraste (o de esta misma tanda).
 // "api" = confirmado por API-Football: NO es una duda (se pinta con su propia marca, no en ámbar).
-export type MotivoRevision = MotivoDuda | 'nueva' | 'falta' | 'propuesta' | 'falta_dia' | 'no_entendida' | 'dia_semana' | 'otra_apuesta' | 'tanda' | 'api'
+export type MotivoRevision = MotivoDuda | 'nueva' | 'falta' | 'propuesta' | 'falta_dia' | 'no_entendida' | 'dia_semana' | 'otra_apuesta' | 'tanda' | 'api' | 'no_coincide' | 'posible_repetida' | 'cortada'
 export const NOMBRE_MOTIVO: Record<MotivoRevision, string> = {
   no_visible: 'no visible',
   borroso: 'borroso',
@@ -77,6 +77,10 @@ export const NOMBRE_MOTIVO: Record<MotivoRevision, string> = {
   otra_apuesta: 'deducido de otra apuesta tuya',
   tanda: 'deducido de una apuesta anterior de esta tanda',
   api: 'confirmado por API-Football',
+  // Varias capturas de la misma apuesta (lib/apuestas/unir-capturas.ts)
+  no_coincide: 'no coincide',
+  posible_repetida: 'puede estar repetida',
+  cortada: 'cortada en la captura',
 }
 
 // ¿Se pinta en ámbar (a revisar)? Todo menos lo confirmado por API-Football.

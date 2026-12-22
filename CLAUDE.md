@@ -112,6 +112,13 @@ archivo o panel ponerlas).
    `/analisis/informe`. Paquete de datos determinista + IA que solo cita referencias, API de lotes, máx. 3
    al día, historial con "Qué ha cambiado" y borrar. Ver "Informe con IA". **Verificado en el móvil con la
    cuenta de pruebas (informe v2, `fe0afba`).** Falta el primer informe real en producción con la cuenta de Google.
+7. **Apuestas largas ("soñadoras")** (rama `claude/dazzling-davinci-1ztwd8`, empezada el 2026-12-22; el usuario la
+   llama "Fase 4"). **Primera parte hecha, SIN fusionar y pendiente de probar en el móvil**: varias capturas de la
+   misma apuesta en una lectura, capturas muy altas sin encoger, tope de 60 selecciones y "Hecha el" (también en
+   el CSV); instrucciones v9; migración `20261222000001` (**pendiente de que la aplique el usuario: ANTES de probar
+   o fusionar**, porque el detalle y el CSV leen la columna nueva). **Segunda parte, NO empezada (esperar a que el
+   usuario pruebe la primera)**: compartir desde bet365, primero Atajo de iPhone (código personal, revocable y que
+   solo sirve para subir) y luego Android (Web Share Target). Ver "Registro: apuestas largas".
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
@@ -155,11 +162,9 @@ archivo o panel ponerlas).
    - "Todo antes del partido" debe decir que solo significa que ninguna apuesta está marcada como en directo;
    - revisar el coste de los reintentos (el informe v2 de la cuenta de pruebas costó 0,49 $ por un primer
      intento rechazado por "forma", sin causa conocida: el diagnóstico la dirá la próxima vez).
-8. **"Hecha el" (fecha y hora reales de la apuesta)**: APARCADO el 2026-12-01, tarea aparte después del
-   informe. Propuesta: columnas `apuestas.hecha_el` (timestamptz, vacía) y `hecha_el_origen` (captura · al
-   registrar · manual); leída de la captura si la casa la muestra, "ahora" al registrar una apuesta aún
-   pendiente, editable; las antiguas, vacías. Solo da datos si se registra al apostar (hoy la mediana es
-   ~3 h después del partido).
+8. **"Hecha el"**: columna hecha en la fase 7 (apuestas largas). Sin hacer: usarla en Análisis y en el informe.
+9. **Actualizar Next.js** (avisado el 2026-12-22 por el propio Next y `npm audit`): 16.4.3 tiene avisos de
+   seguridad de gravedad moderada, corregidos en 16.5.3. Tarea aparte, con la prueba completa.
 
 Además:
 - **Verificar en producción con la cuenta de Google** API-Football: Ajustes → "Conectada" y "Comprobar
@@ -323,6 +328,8 @@ src/
                       afectadas por un renombrado y detector de posibles errores),
                       opciones.ts (casas y estrategias: nombres válidos, reservados, uso, borrado,
                       archivadas y reconocer el nombre leído por la IA),
+                      unir-capturas.ts (varias capturas de la misma apuesta: unir, conflictos, separar),
+                      trocear.ts (cortes de una captura muy alta),
                       duplicadas.ts (¿es una copia calcada de otra?), promociones-ia.ts (reglas de la IA
                       sobre qué es y qué no es promoción, v8), promociones.ts (aumentos,
                       asegurada y crédito: cálculos en céntimos), reintentos-ia.ts (errores de la
@@ -382,8 +389,8 @@ tests/                prueba de seguridad RLS + lógica de apuestas (logica.test
                       + registro: fecha del partido y partidos conocidos (partidos.test.ts)
                       + casa de la tanda (casa-tanda.test.ts) + API-Football (api-futbol.test.ts)
                       + selector de periodo y balance de la semana (periodo-semana.test.ts)
-                      + informe con IA (informe.test.ts)
-scripts/              iconos · simulador.mjs (Supabase + Claude + API-Football falsos) · probar-local.mjs (prueba completa)
+                      + informe con IA (informe.test.ts) + apuestas largas (unir-capturas.test.ts)
+scripts/              iconos · simulador.mjs (Supabase + Claude + API-Football falsos) · probar-local.mjs (prueba completa) · probar-varias-capturas.mjs
 public/               sw.js e iconos
 ```
 
@@ -488,7 +495,7 @@ captura que se descartaron). Bucket privado de Storage: `capturas`, con rutas
   al editar; lo que mande el navegador se ignora.
 - `transcripciones.version_instrucciones`: versión de las instrucciones de la IA (vacía = 1, sin
   catálogo; 2 = con catálogo; 3 = ignora señales de directo; 4 = lee promociones; 5 = sustitutos y
-  caché; 6 = apuestas cortadas y fecha del evento como texto; 7 = casa de la tanda; 8 = qué no es promoción). Ajustes compara el coste medio por versión. **Lecturas** = filas `ok` y `no_es_apuesta`;
+  caché; 6 = apuestas cortadas y fecha del evento como texto; 7 = casa de la tanda; 8 = qué no es promoción; 9 = varias capturas de la misma apuesta, nº de selecciones y fecha de la apuesta como texto). Ajustes compara el coste medio por versión. **Lecturas** = filas `ok` y `no_es_apuesta`;
   las `error` (fallos que Anthropic sí cobra: rechazo, respuesta cortada, datos rotos) no cuentan
   como lectura ni entran en el coste medio: se muestran aparte ("Intentos fallidos cobrados"). Los
   intentos saturados o con límite no se cobran y no crean fila.
@@ -771,6 +778,44 @@ Reglas de cálculo sin cambios.
   antiguas con el límite de la primera apuesta; 23:30 de España en su día; semana del cambio de hora;
   día sin apuestas; total = filas = detalle = beneficio de Análisis) y la prueba local (selector,
   hoja, calendario, balance, día, semana anterior y 320/390/430 px en claro y oscuro).
+
+## Registro: apuestas largas (2026-12-22)
+
+- **Casilla "Son la misma apuesta"**: con 2+ imágenes sale un paso previo (miniaturas + casilla SIN marcar). Sin
+  marcar, como siempre (una lectura por captura, máx. 5). Marcada: hasta **8 capturas** en UNA lectura (un coste, una
+  fila en `transcripciones`) y UNA apuesta.
+- **La IA no une**: devuelve una entrada por imagen y une el código (`lib/apuestas/unir-capturas.ts`, funciones
+  puras). Repetida = mismo evento + mercado + pronóstico (sin mayúsculas, tildes ni espacios) en capturas
+  distintas. En la duda se dejan las dos, marcadas ("posible repetida") con "Es la misma: quitar" / "Son distintas".
+- **Datos que no coinciden** (importe, cuota total, ganancia, hecha el, estado, tipo, casa; cuota y estado de una
+  selección): campo vacío y tarjeta con los valores y su captura (`panel-union.tsx`). **Guardar no deja seguir hasta
+  elegir** (o escribirlo a mano). Nunca se elige solo.
+- **Apuestas distintas marcadas por error**: aviso "Parecen apuestas distintas" y "separar" (`separarUnida`): una
+  apuesta por captura con lo ya leído, sin otra lectura. La unida es el índice 0 de la lectura; las separadas, el
+  número de su captura.
+- **Sin marcar pero parecidas** (`pareceLaMisma`): solo una sugerencia con botón; unirlas es otra lectura (las dos
+  primeras se descartan cuando sale bien).
+- **"Faltan selecciones"**: la IA copia cuántas dice la captura que tiene (`n_selecciones_indicadas`, 0 = no lo
+  dice); el aviso baja al añadirlas a mano. **Tope: 60** (`MAX_SELECCIONES`, antes 30); por encima, aviso.
+- **Capturas muy altas** (alto > 2,5 × ancho; `trocear.ts` + `reducir-imagen.ts`): se cortan en el móvil en trozos
+  de 1080 × 1900 px que se solapan 360 px, máx. 10 por captura y 24 imágenes por lectura. Cada trozo se sube por
+  separado (nunca choca con los 4,5 MB de Vercel). Las normales, como antes (1.600 px).
+- **Dónde se guarda**: `transcripciones.imagen` = la primera; las demás, en `propuesta` (`imagenes`, `fotos`,
+  `partes`). Al guardar o descartar se borran TODAS. Sin tablas nuevas.
+- **Lecturas de varias imágenes**: `max_tokens` 32000, 170 s, `maxDuration` 240; la ruta manda espacios cada 10 s
+  para que el iPhone no corte la conexión, así que el error llega con estado 200 y `codigo` en el JSON. Las de una
+  imagen no cambian (16000, 60 s).
+- **Coste**: ≈ 0,0015 $ por selección de más; una apuesta normal cuesta lo mismo. 60 selecciones en 8 capturas ≈
+  0,16-0,17 $ (estimado; medirlo en Ajustes, v9).
+- **"Hecha el"** (`apuestas.hecha_el`, `timestamptz`, opcional): cuándo se hizo de verdad. Se rellena solo si la
+  captura muestra día Y hora; si no, vacío, con botón "Ahora". Editable; no cambia `apuestas.fecha` ni ninguna
+  métrica. Última columna de apuestas.csv.
+- **Fallo corregido**: "Tienes N sin revisar" miraba las 50 lecturas más ANTIGUAS; con más de 50, las nuevas no
+  salían (21 apuestas de la cuenta de Google, del 7-nov al 16-dic, ocultas y con la imagen ya borrada). Ahora mira
+  las 50 más recientes.
+- **Pruebas**: `tests/unir-capturas.test.ts`, "Hecha el" en `rls.test.mjs` y `exportar.test.ts`, y
+  `npm run probar:varias` (navegador + simulador, ~1 min). La lectura real de varias imágenes por la IA solo se
+  puede probar en la app desplegada.
 
 ## Registro: fecha del partido y partidos conocidos (mejoras del registro, tarea 1)
 
@@ -1277,7 +1322,7 @@ estrategia. Error → mensaje en español y `[analisis:leer]` al log. Sin migrac
 - `max_tokens` 16000 (varias apuestas por captura). Una captura = una transcripción = un coste.
 - Errores de la IA: mensajes en español en `lib/server/ia/transcribir.ts`; en Vercel → Logs,
   buscar `[ia:transcribir]`. La imagen nunca se pierde: reintentar o rellenar a mano.
-- Topes: 5 capturas por tanda, 60 lecturas por hora y usuario.
+- Topes: 5 capturas por tanda (8 si son la misma apuesta), 60 lecturas por hora y usuario.
 - Coste: cada lectura guarda tokens y coste aprox. en `transcripciones`; resumen en Ajustes.
 
 ## Si el login falla
@@ -1312,6 +1357,7 @@ npm run dev          # arrancar en local → http://localhost:3000 (necesita .en
 npm test             # prueba de seguridad RLS + lógica de apuestas + copia en CSV + análisis + bankroll + casas y estrategias + deportes y ligas + evolución + gráficas + partidos + casa de la tanda + API-Football + periodo y semana + informe con IA (sin Docker ni internet) · también en GitHub
 npm run probar:local # prueba COMPLETA en local con simulador de Supabase, Claude y API-Football + navegador móvil
                      # (capturas de pantalla en .prueba-local/; no usa internet ni datos reales)
+npm run probar:varias # prueba local corta de las apuestas largas (varias capturas); capturas en .prueba-varias/
 npm run lint         # revisar el código
 npm run build        # compilar como en producción
 npm run iconos       # regenerar iconos provisionales (usa Playwright del sistema)
@@ -1587,3 +1633,10 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-02 | El código decide "regla" o "hipótesis" (no la IA) | Con poca muestra, una regla firme basada en una anécdota engaña |
 | 2026-12-02 | Diagnóstico de respuestas con forma inesperada: campo que falló y fragmento de 1.500 caracteres en `intentos_detalle` (solo el dueño; se vacía al borrar) y `[informe:forma]` en los logs | El informe v2 de la cuenta de pruebas necesitó 2 intentos sin causa conocida |
 | 2026-12-02 | **Informe con IA fusionado en `main`** (rama `informe-ia`, PR #14, commit `8726966`) | Migración `20261201000001` ya aplicada; verificado en el móvil con la cuenta de pruebas (v2); pruebas de GitHub Actions en verde; prueba completa en el navegador con el simulador; producción desplegada en Vercel. Falta el primer informe real con la cuenta de Google |
+| 2026-12-22 | **Apuestas largas**, primera parte, en la rama `claude/dazzling-davinci-1ztwd8` (migración `20261222000001`; instrucciones v9) | Registrar enteras las "soñadoras" de bet365; compartir (Atajo de iPhone y Android) va después de que el usuario pruebe |
+| 2026-12-22 | La IA lee cada imagen por separado dentro de una lectura y el código une | Unir y detectar contradicciones es exacto y comprobable con pruebas; separar no cuesta otra lectura |
+| 2026-12-22 | Un dato que no coincide bloquea el guardado hasta elegir | Petición del usuario: nunca elegir en silencio |
+| 2026-12-22 | Tope de 60 selecciones (antes 30) | Que una soñadora grande entre entera; solo encarece las largas |
+| 2026-12-22 | Imágenes extra dentro de `transcripciones.propuesta`, sin tabla nueva | La única migración es la columna `hecha_el`; compatible con `main` |
+| 2026-12-22 | "Sin revisar" mira las 50 lecturas más recientes (antes, las 50 más antiguas) | Con más de 50 lecturas, las pendientes nuevas no aparecían |
+| 2026-12-22 | Sin cambios en `comprobar_rls_en_vivo.sql` | `hecha_el` es una columna más de `apuestas`: la cubren sus mismas reglas RLS |

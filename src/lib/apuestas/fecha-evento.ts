@@ -88,7 +88,7 @@ const normalizar = (t: string) =>
 // Hora: "17:00", "9:00 PM", "9 pm", "21h", "21h30". Devuelve la hora y el texto sin ella.
 function sacarHora(t: string): { hora: string | null; resto: string } {
   const patrones = [
-    /\b(\d{1,2})[:h](\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?(?=\s|$|[,·|)])/,
+    /\b(\d{1,2})[:h](\d{2})(?::\d{2})?\s*(a\.?\s?m\.?|p\.?\s?m\.?)?(?=\s|$|[,·|)])/,
     /\b(\d{1,2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)(?=\s|$|[,·|)])/,
     /\b(\d{1,2})h(?=\s|$|[,·|)])/,
   ]
@@ -193,4 +193,22 @@ export function resolverFechaEvento(texto: string | null | undefined, referencia
     ...(dia.motivo ? { motivoDia: dia.motivo } : {}),
     ...(hora ? (dia.motivo ? { motivoHora: dia.motivo } : {}) : { motivoHora: 'no_visible' as const }),
   }
+}
+
+// "Hecha el": cuándo se HIZO la apuesta, del texto que la IA copia de la captura ("03/12/2026
+// 10:52:30", "Hoy 21:04"…). Mismas reglas que la fecha del evento, y además: nunca en el futuro (una
+// apuesta ya hecha no puede serlo: se deja sin dato) y sin hora no se inventa ninguna.
+export type FechaHecha = {
+  dia: string | null // "YYYY-MM-DD"
+  hechaEl: string // "YYYY-MM-DDTHH:MM" (hora de España) o '' si falta el día o la hora
+  motivo?: MotivoFecha // solo si el dato es dudoso
+}
+export function resolverHechaEl(texto: string | null | undefined, referencia: Date): FechaHecha {
+  // Las lecturas anteriores a la v9 traen "YYYY-MM-DDTHH:MM".
+  const f = resolverFechaEvento((texto ?? '').trim().replace(/^(\d{4}-\d{2}-\d{2})T/, '$1 '), referencia)
+  if (!f.dia) return { dia: null, hechaEl: '', motivo: f.motivoDia }
+  const hoy = aTexto(diaEnMadrid(referencia))
+  if (f.dia > hoy) return { dia: null, hechaEl: '', motivo: 'no_entendida' }
+  const hechaEl = f.hora ? `${f.dia}T${f.hora}` : ''
+  return { dia: f.dia, hechaEl, ...(f.motivoDia ? { motivo: f.motivoDia } : {}) }
 }

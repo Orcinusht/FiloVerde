@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { BUCKET, registrarError } from './capturas'
 import { apuestasPendientes } from './pendientes'
+import { imagenesGuardadas } from '@/lib/apuestas/unir-capturas'
 
 // Las capturas son TEMPORALES: solo sirven para revisar. Al guardar (o descartar) la última
 // apuesta de una captura, la imagen se borra. Aquí está:
@@ -44,15 +45,18 @@ async function listarCarpeta(supabase: SupabaseClient, userId: string): Promise<
 async function enlaces(supabase: SupabaseClient) {
   const [ap, tr, pend] = await Promise.all([
     supabase.from('apuestas').select('imagen_origen').not('imagen_origen', 'is', null).limit(5000),
-    supabase.from('transcripciones').select('imagen, created_at').not('imagen', 'is', null).limit(5000),
-    apuestasPendientes(supabase),
+    supabase.from('transcripciones').select('imagen, created_at, propuesta').not('imagen', 'is', null).limit(5000),
+    apuestasPendientes(supabase, { conImagen: true }),
   ])
   if (ap.error) throw ap.error
   if (tr.error) throw tr.error
   return {
     deApuestas: new Set((ap.data ?? []).map((a) => a.imagen_origen as string)),
-    deLecturas: new Map((tr.data ?? []).map((t) => [t.imagen as string, t.created_at as string])),
-    pendientes: new Set(pend.map((p) => p.ruta).filter((r): r is string => !!r)),
+    // Con las demás imágenes de la misma lectura (varias capturas de una apuesta o trozos).
+    deLecturas: new Map(
+      (tr.data ?? []).flatMap((t) => [t.imagen as string, ...imagenesGuardadas(t.propuesta)].map((r) => [r, t.created_at as string] as const)),
+    ),
+    pendientes: new Set(pend.flatMap((p) => [p.ruta, ...(p.rutas ?? [])]).filter((r): r is string => !!r)),
   }
 }
 
@@ -117,7 +121,7 @@ export async function reintentarBorrados(supabase: SupabaseClient): Promise<numb
   const rutas = [...e.deLecturas.entries()]
     .filter(([ruta, creado]) => !e.pendientes.has(ruta) && !e.deApuestas.has(ruta) && new Date(creado).getTime() <= limite)
     .map(([ruta]) => ruta)
-    .slice(0, 20)
+    .slice(0, 60)
   if (rutas.length === 0) return 0
   const borradas = await borrarRutas(supabase, rutas)
   await soltarEnlaces(supabase, borradas)

@@ -6,7 +6,7 @@ import { agruparConocidos, claveConocida, type DiaConocido, type SeleccionConoci
 // además por su id, que sale de la sesión) en tandas de 1000 con orden fijo, y devuelve lo que se
 // sabe de los partidos pedidos (por clave normalizada). Sin claves de administrador.
 
-export const MAX_EVENTOS = 30
+export const MAX_EVENTOS = 60 // = MAX_SELECCIONES
 
 export async function leerPartidosConocidos(
   supabase: SupabaseClient,

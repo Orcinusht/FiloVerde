@@ -18,7 +18,7 @@ import {
 const COLS_APUESTA =
   'id, fecha, casa_id, estrategia_id, tipo, deporte, importe, divisa, cuota_total, ganancia_potencial, estado, ' +
   'resultado_economico, notas, en_directo, viendo_partido, precipitada, recuperar_perdidas, precipitada_momento, ' +
-  'promo_tipo, promo_cuota_original, promo_aumento, promo_base, promo_credito, created_at, updated_at'
+  'promo_tipo, promo_cuota_original, promo_aumento, promo_base, promo_credito, created_at, updated_at, hecha_el'
 
 const COLS_SELECCION =
   'id, apuesta_id, orden, evento, deporte, liga, mercado, pronostico, cuota, evento_fecha, evento_hora, estado, created_at, updated_at'

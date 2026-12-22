@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { descartarCaptura, recuperarDescartada, terminarCola } from '@/app/(app)/apuestas/actions'
+import { descartarCaptura, recuperarDescartada, separarUnida, terminarCola } from '@/app/(app)/apuestas/actions'
 import { valoresVacios, type Opcion, type ValoresFormulario } from '@/lib/apuestas/formulario'
-import type { ApuestaPendiente, Revision } from '@/lib/apuestas/propuesta'
+import type { MotivoRevision } from '@/lib/apuestas/estados'
+import { MAX_FOTOS_UNIDAS, MAX_IMAGENES_LECTURA, pareceLaMisma } from '@/lib/apuestas/unir-capturas'
+import type { ApuestaPendiente, InfoUnion, Revision } from '@/lib/apuestas/propuesta'
 import type { Catalogo } from '@/lib/apuestas/catalogo'
 import { ErrorImagen, reducirImagen } from '@/lib/navegador/reducir-imagen'
 import { FormularioApuesta } from './formulario-apuesta'
@@ -24,9 +26,19 @@ type Paso = 'esperando' | 'reduciendo' | 'subiendo' | 'leyendo' | 'eligiendo' | 
 // apuesta a revisar. Una captura con varias apuestas se convierte en varios elementos.
 type Item = {
   clave: string
-  archivo?: File
+  archivos?: File[] // una captura; varias si «Son la misma apuesta»
   paso: Paso
-  ruta?: string | null
+  progreso?: string // «Captura 2 de 5»
+  ruta?: string | null // imagen principal (la primera)
+  // Todas las imágenes de la lectura si hay más de una, y de qué captura es cada una (los trozos de
+  // una captura muy alta comparten número). `subidas`: las que ya están arriba si se corta a medias.
+  rutas?: string[]
+  fotos?: number[]
+  subidas?: { ruta: string; foto: number }[]
+  misma?: boolean // «Son la misma apuesta»
+  // Dos capturas ya leídas que se unen: sus lecturas se descartan cuando la conjunta salga bien.
+  sustituye?: { transcripcionId: string; indice: number; ruta: string | null }[]
+  marcas?: { dudosos: Record<string, MotivoRevision>; union: InfoUnion } // lo ya decidido en una unida
   revision?: Revision
   transcripcionId?: string | null
   indice?: number // posición de la apuesta dentro de la captura (0, 1…)
@@ -85,6 +97,9 @@ export function RegistroCapturas({
       paso: 'lista' as const,
       estado: 'pendiente' as const,
       ruta: p.ruta,
+      rutas: p.rutas,
+      fotos: p.fotos,
+      misma: p.misma,
       revision: p.revision,
       transcripcionId: p.transcripcionId,
       indice: p.indice,
@@ -92,6 +107,8 @@ export function RegistroCapturas({
       posicion: p.posicion,
     })),
   )
+  // Dos o más capturas elegidas: antes de leerlas se pregunta si son la misma apuesta.
+  const [porConfirmar, setPorConfirmar] = useState<File[] | null>(null)
   const [actual, setActual] = useState(0)
   // Partidos de las apuestas anteriores de la tanda (guardadas o editadas): rellenan el mismo partido.
   const clavesAnteriores = items
@@ -118,6 +135,14 @@ export function RegistroCapturas({
     const it = itemsRef.current.find((x) => x.clave === c)
     if (!it || it.borrador === v) return
     itemsRef.current = itemsRef.current.map((x) => (x.clave === c ? { ...x, borrador: v } : x))
+    setItems(itemsRef.current)
+  }, [])
+  // En una apuesta unida, lo ya decidido se conserva al ir y volver en la cola.
+  const alCambiarUnion = useCallback((marcas: NonNullable<Item['marcas']>) => {
+    const c = claveActual.current
+    const it = itemsRef.current.find((x) => x.clave === c)
+    if (!it || (it.marcas?.dudosos === marcas.dudosos && it.marcas.union === marcas.union)) return
+    itemsRef.current = itemsRef.current.map((x) => (x.clave === c ? { ...x, marcas } : x))
     setItems(itemsRef.current)
   }, [])
   const [verResumen, setVerResumen] = useState(false)
@@ -187,7 +212,7 @@ export function RegistroCapturas({
     try {
       if (items.length === 0) sessionStorage.removeItem(CLAVE_SESION)
       else {
-        const sinArchivo = items.map((it) => ({ ...it, archivo: undefined }))
+        const sinArchivo = items.map((it) => ({ ...it, archivos: undefined }))
         sessionStorage.setItem(CLAVE_SESION, JSON.stringify({ items: sinArchivo, actual, descartadasAlElegir }))
       }
     } catch {
@@ -196,7 +221,8 @@ export function RegistroCapturas({
   }, [items, actual, descartadasAlElegir])
 
   function rutasDeLaCola() {
-    return [...new Set(itemsRef.current.map((it) => it.ruta).filter((r): r is string => !!r))]
+    const vistas = new Set<string>()
+    return itemsRef.current.map(rutasDe).filter((g) => g.length > 0 && !vistas.has(g[0]) && vistas.add(g[0]))
   }
   function salirDeLaCola() {
     const rutas = rutasDeLaCola()
@@ -217,20 +243,43 @@ export function RegistroCapturas({
 
   async function procesar(item: Item) {
     let ruta = item.ruta
+    let rutas = item.rutas
+    let fotos = item.fotos
     let codigoFallo: 'temporal' | 'otro' | undefined
     try {
       if (!ruta) {
-        actualizar(item.clave, { paso: 'reduciendo', error: undefined })
-        if (!item.archivo) throw new Error('Falta la imagen. Vuelve a elegirla.')
-        const reducida = await reducirImagen(item.archivo)
-        actualizar(item.clave, { paso: 'subiendo' })
-        const datos = new FormData()
-        datos.append('archivo', reducida, 'captura.jpg')
-        const r = await fetch('/api/capturas', { method: 'POST', body: datos })
-        const j = await r.json().catch(() => ({}))
-        if (!r.ok || !j.ruta) throw new Error(j.error ?? 'No se ha podido subir la captura.')
-        ruta = j.ruta as string
-        actualizar(item.clave, { ruta })
+        const archivos = item.archivos ?? []
+        if (!archivos.length) throw new Error('Falta la imagen. Vuelve a elegirla.')
+        // Cada captura por separado: si se corta a medias, «Reintentar» sigue por la que falta.
+        const subidas = [...(item.subidas ?? [])]
+        const total = archivos.length
+        for (let k = subidas.length ? Math.max(...subidas.map((s) => s.foto)) : 0; k < total; k++) {
+          const progreso = total > 1 ? `Captura ${k + 1} de ${total}` : undefined
+          actualizar(item.clave, { paso: 'reduciendo', error: undefined, progreso })
+          const trozos = await reducirImagen(archivos[k])
+          if (subidas.length + trozos.length > MAX_IMAGENES_LECTURA) throw new Error('Son demasiadas capturas largas para una sola lectura. Prueba con menos capturas.')
+          actualizar(item.clave, { paso: 'subiendo', progreso })
+          const nuevas: string[] = []
+          for (const trozo of trozos) {
+            const datos = new FormData()
+            datos.append('archivo', trozo, 'captura.jpg')
+            const r = await fetch('/api/capturas', { method: 'POST', body: datos })
+            const j = await r.json().catch(() => ({}))
+            if (!r.ok || !j.ruta) {
+              if (nuevas.length) void descartarCaptura({ ruta: nuevas[0], rutas: nuevas }).catch(() => null)
+              throw new Error(j.error ?? 'No se ha podido subir la captura.')
+            }
+            nuevas.push(j.ruta as string)
+          }
+          subidas.push(...nuevas.map((r) => ({ ruta: r, foto: k + 1 })))
+          actualizar(item.clave, { subidas: [...subidas] })
+        }
+        ruta = subidas[0].ruta
+        if (subidas.length > 1) {
+          rutas = subidas.map((s) => s.ruta)
+          fotos = subidas.map((s) => s.foto)
+        }
+        actualizar(item.clave, { ruta, rutas, fotos, subidas: undefined, progreso: undefined })
       }
       // Lectura con hasta 3 intentos: solo se reintentan los errores temporales (saturación, límite
       // por minuto, tiempo agotado, conexión), con espera creciente o la que pida Anthropic.
@@ -244,7 +293,7 @@ export function RegistroCapturas({
           const r = await fetch('/api/capturas/transcribir', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ruta, intento, casaId: item.casaId ?? '' }),
+            body: JSON.stringify({ ruta, intento, casaId: item.casaId ?? '', ...(rutas ? { rutas } : {}), ...(item.misma ? { misma: true, fotos: fotos ?? [1] } : {}) }),
           })
           j = await r.json().catch(() => ({ codigo: r.status >= 500 ? 'timeout' : 'desconocido' }))
           if (r.ok && Array.isArray(j.revisiones) && j.revisiones.length) break
@@ -278,16 +327,21 @@ export function RegistroCapturas({
       const total = typeof j.total === 'number' ? j.total : revisiones.length
       const ignoradas = typeof j.ignoradas === 'number' ? j.ignoradas : 0
       const transcripcionId = (j.transcripcionId as string) ?? null
+      for (const s of item.sustituye ?? []) {
+        await descartarCaptura({ transcripcionId: s.transcripcionId, indice: s.indice, conservarImagen: true }).catch(() => null)
+      }
+      const imagenes = { ruta, rutas, fotos, misma: item.misma }
       const opciones = revisiones.map((revision, i) => ({ indice: indices?.[i] ?? i, revision }))
       // Con 2 o más apuestas válidas, primero se elige cuáles guardar.
       const nuevos: Item[] =
         opciones.length >= 2
-          ? [{ clave: item.clave, paso: 'eligiendo', ruta, transcripcionId, total, opciones, ignoradas }]
+          ? [{ clave: item.clave, paso: 'eligiendo', ...imagenes, transcripcionId, total, opciones, ignoradas }]
           : opciones.map((o, k) => ({
               clave: `${item.clave}-${o.indice}`,
               paso: 'lista',
               estado: 'pendiente',
-              ruta,
+              ...imagenes,
+              casaId: item.casaId,
               revision: o.revision,
               transcripcionId,
               indice: o.indice,
@@ -304,7 +358,7 @@ export function RegistroCapturas({
             ? 'Sin conexión. Comprueba internet y pulsa «Reintentar».'
             : e.message
           : 'Algo ha fallado. Pulsa «Reintentar».'
-      actualizar(item.clave, { paso: 'error', error: mensaje, ruta, intento: undefined, motivoReintento: undefined, temporal: codigoFallo === 'temporal' })
+      actualizar(item.clave, { paso: 'error', error: mensaje, ruta, rutas, fotos, progreso: undefined, intento: undefined, motivoReintento: undefined, temporal: codigoFallo === 'temporal' })
     }
   }
 
@@ -330,16 +384,24 @@ export function RegistroCapturas({
   function elegir(lista: FileList | null) {
     if (!lista || lista.length === 0) return
     const archivos = Array.from(lista)
-    setAviso(
-      archivos.length > MAX_LOTE
-        ? `Has elegido ${archivos.length}; se procesan las ${MAX_LOTE} primeras. Las demás, en otra tanda.`
-        : null,
-    )
-    const nuevos: Item[] = archivos.slice(0, MAX_LOTE).map((archivo, i) => ({
+    if (archivos.length > 1) {
+      setPorConfirmar(archivos)
+      window.scrollTo({ top: 0 })
+    } else empezar(archivos, false)
+  }
+
+  function empezar(archivos: File[], misma: boolean) {
+    const maximo = misma ? MAX_FOTOS_UNIDAS : MAX_LOTE
+    setPorConfirmar(null)
+    setAviso(archivos.length > maximo ? `Has elegido ${archivos.length}; se procesan las ${maximo} primeras.${misma ? '' : ' Las demás, en otra tanda.'}` : null)
+    const usar = archivos.slice(0, maximo)
+    const grupos = misma ? [usar] : usar.map((a) => [a])
+    const nuevos: Item[] = grupos.map((g, i) => ({
       clave: `${Date.now()}-${i}`,
-      archivo,
+      archivos: g,
       paso: 'esperando',
       casaId: casaTanda,
+      ...(misma ? { misma: true } : {}),
     }))
     terminada.current = false
     poner(nuevos)
@@ -383,9 +445,11 @@ export function RegistroCapturas({
   async function descartar(item: Item) {
     // Si otras apuestas de esta captura siguen en la cola, la imagen no se borra
     // (el servidor lo comprueba: solo se borra cuando ya no la usa nadie).
-    if (item.ruta || item.transcripcionId) {
+    if (!item.ruta && item.subidas?.length) await descartarCaptura({ ruta: item.subidas[0].ruta, rutas: rutasDe(item) })
+    else if (item.ruta || item.transcripcionId) {
       await descartarCaptura({
         ruta: item.ruta ?? null,
+        rutas: rutasDe(item),
         transcripcionId: item.transcripcionId ?? null,
         indice: item.indice ?? null,
         conservarImagen: varias(),
@@ -406,7 +470,7 @@ export function RegistroCapturas({
       if (!it) continue
       for (const indice of x.indices) {
         if (it.ruta || it.transcripcionId) {
-          await descartarCaptura({ ruta: it.ruta ?? null, transcripcionId: it.transcripcionId ?? null, indice, conservarImagen: true }).catch(() => null)
+          await descartarCaptura({ ruta: it.ruta ?? null, rutas: rutasDe(it), transcripcionId: it.transcripcionId ?? null, indice, conservarImagen: true }).catch(() => null)
         }
       }
       actualizar(it.clave, { estado: 'descartada', paso: it.paso === 'error' || it.paso === 'eligiendo' ? 'lista' : it.paso })
@@ -419,6 +483,52 @@ export function RegistroCapturas({
   async function recuperar(item: Item) {
     if (item.transcripcionId && item.indice != null) await recuperarDescartada({ transcripcionId: item.transcripcionId, indice: item.indice })
     actualizar(item.clave, { estado: 'pendiente' })
+  }
+
+  // «Son apuestas distintas»: cada captura pasa a revisarse por su lado, con lo ya leído.
+  async function separar(item: Item): Promise<boolean> {
+    if (!item.transcripcionId) return false
+    const r = await separarUnida({ transcripcionId: item.transcripcionId }).catch(() => ({ ok: false as const }))
+    if (!r.ok) return false
+    const nuevos: Item[] = r.apuestas.map((p) => ({
+      clave: `${item.clave}-s${p.indice}`,
+      paso: 'lista',
+      estado: 'pendiente',
+      ruta: item.ruta,
+      rutas: item.rutas,
+      fotos: item.fotos,
+      misma: true,
+      revision: p.revision,
+      transcripcionId: p.transcripcionId,
+      indice: p.indice,
+      total: p.total,
+      posicion: p.posicion,
+    }))
+    if (!nuevos.length) return false
+    poner(itemsRef.current.flatMap((it) => (it.clave === item.clave ? nuevos : [it])))
+    window.scrollTo({ top: 0 })
+    return true
+  }
+
+  // Dos capturas leídas por separado que parecen la misma apuesta: solo se unen si lo pides (es otra
+  // lectura, con las mismas imágenes ya subidas).
+  function unirDos(a: Item, b: Item) {
+    const [x, y] = itemsRef.current.indexOf(a) < itemsRef.current.indexOf(b) ? [a, b] : [b, a]
+    const [rx, ry] = [rutasDe(x), rutasDe(y)]
+    const nuevo: Item = {
+      clave: `${x.clave}-u`,
+      paso: 'esperando',
+      misma: true,
+      casaId: x.casaId ?? '',
+      ruta: rx[0],
+      rutas: [...rx, ...ry],
+      fotos: [...rx.map(() => 1), ...ry.map(() => 2)],
+      sustituye: [x, y].map((i) => ({ transcripcionId: i.transcripcionId as string, indice: i.indice ?? 0, ruta: i.ruta ?? null })),
+    }
+    poner(itemsRef.current.flatMap((it) => (it.clave === x.clave ? [nuevo] : it.clave === y.clave ? [] : [it])))
+    setActual(itemsRef.current.findIndex((it) => it.clave === nuevo.clave))
+    window.scrollTo({ top: 0 })
+    void procesarCola()
   }
 
   // Pantalla de elección (captura con varias apuestas): solo las marcadas pasan a la cola.
@@ -437,6 +547,8 @@ export function RegistroCapturas({
         paso: 'lista',
         estado: 'pendiente',
         ruta: item.ruta,
+        rutas: item.rutas,
+        fotos: item.fotos,
         revision: o.revision,
         transcripcionId: item.transcripcionId,
         indice: o.indice,
@@ -457,12 +569,17 @@ export function RegistroCapturas({
     }
   }
 
+  if (porConfirmar) {
+    return <ConfirmarTanda archivos={porConfirmar} onSeguir={(misma) => empezar(porConfirmar, misma)} onCancelar={() => setPorConfirmar(null)} />
+  }
+
   // ---------- Pantalla de elegir capturas ----------
   if (items.length === 0) {
     return (
       <div className="space-y-4 px-4 pt-2">
         <p className="text-sm text-muted">
-          Elige hasta {MAX_LOTE} capturas de tus apuestas. La IA las lee y tú revisas cada una antes de guardarla.
+          Elige hasta {MAX_LOTE} capturas de tus apuestas. La IA las lee y tú revisas cada una antes de guardarla. ¿Una apuesta muy larga? Elige
+          todas sus capturas juntas (hasta {MAX_FOTOS_UNIDAS}).
         </p>
         <CasaDeLaTanda casas={casas} valor={casaTanda} onCambio={setCasaTanda} />
         <BotonArchivo etiqueta="📷  Hacer una foto" captura onElegir={elegir} principal />
@@ -513,6 +630,12 @@ export function RegistroCapturas({
   const estados = items.map(estadoCola)
   const variasEnCaptura = (item.total ?? 1) > 1
   const estadoActual = estadoCola(item)
+  const imagenesItem = imagenesDe(item)
+  // ¿Otra captura de la tanda parece de esta misma apuesta? Solo se sugiere.
+  const sola = (it: Item) => it.paso === 'lista' && it.estado === 'pendiente' && !it.misma && (it.total ?? 1) === 1 && !!it.transcripcionId && !!it.ruta
+  const gemela = sola(item)
+    ? items.findIndex((it, i) => i !== actual && sola(it) && rutasDe(it).length + rutasDe(item).length <= MAX_IMAGENES_LECTURA && pareceLaMisma({ ...item, valores: item.revision!.valores }, { ...it, valores: it.revision!.valores }))
+    : -1
 
   return (
     <div className="space-y-3">
@@ -571,7 +694,12 @@ export function RegistroCapturas({
             He ignorado {item.ignoradas} {item.ignoradas === 1 ? 'apuesta cortada o sin selección' : 'apuestas cortadas o sin selección'}.
           </p>
         )}
-        {variasEnCaptura && item.paso === 'lista' && (
+        {variasEnCaptura && item.misma && item.paso === 'lista' && (
+          <p role="status" className="rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-800 dark:text-sky-300">
+            Capturas separadas: esta es la apuesta de la <strong>captura {item.indice}</strong>.
+          </p>
+        )}
+        {variasEnCaptura && !item.misma && item.paso === 'lista' && (
           <p role="status" className="rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-800 dark:text-sky-300">
             {item.elegidas ? (
               <>
@@ -584,6 +712,17 @@ export function RegistroCapturas({
             )}
           </p>
         )}
+        {gemela >= 0 && (
+          <div role="status" data-gemela="" className="space-y-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+            <p>
+              Esta captura y la de la apuesta {gemela + 1} <strong>parecen de la misma apuesta</strong>. Si lo son, únelas (es otra lectura de la IA); si no, sigue
+              como siempre.
+            </p>
+            <button type="button" onClick={() => unirDos(item, items[gemela])} className="h-11 rounded-xl border border-amber-500/50 bg-surface px-3 text-sm font-semibold text-foreground">
+              Son la misma apuesta: unirlas
+            </button>
+          </div>
+        )}
         {estadoActual === 'guardada' && (
           <p role="status" className="rounded-xl bg-green-500/10 px-3 py-2 text-sm text-green-800 dark:text-green-300">
             ✓ Ya guardada. Si la cambias, «Guardar cambios» actualiza esta misma apuesta.
@@ -594,7 +733,7 @@ export function RegistroCapturas({
       {item.paso === 'eligiendo' && (
         <EleccionApuestas
           key={item.clave}
-          ruta={item.ruta ?? null}
+          rutas={imagenesItem.rutas}
           opciones={item.opciones ?? []}
           ignoradas={item.ignoradas ?? 0}
           casas={opcionesCasas}
@@ -604,7 +743,7 @@ export function RegistroCapturas({
 
       {estadoActual === 'descartada' && (
         <div className="space-y-3 px-4">
-          {item.ruta && <VisorCaptura ruta={item.ruta} />}
+          {item.ruta && <VisorCaptura {...imagenesItem} />}
           <div role="status" className="rounded-2xl border border-border bg-surface p-4 text-sm">
             Esta apuesta está <strong>descartada</strong>. Puedes recuperarla para revisarla y guardarla.
           </div>
@@ -619,7 +758,7 @@ export function RegistroCapturas({
           key={`${item.clave}-${item.apuestaId ?? 'nueva'}`}
           // Al volver a una apuesta de la cola se recupera lo editado aunque no se guardara.
           inicial={item.guardado ?? item.borrador ?? item.revision?.valores ?? valoresVacios()}
-          dudosos={item.guardado ? undefined : item.revision?.dudosos}
+          dudosos={item.guardado ? undefined : (item.marcas?.dudosos ?? item.revision?.dudosos)}
           casaDetectada={item.guardado ? null : item.revision?.casaDetectada}
           origenCasa={item.guardado ? undefined : item.revision?.casaIndicada ? 'tuya' : 'ia'}
           avisoCasa={item.guardado ? null : item.revision?.avisoCasa}
@@ -628,6 +767,14 @@ export function RegistroCapturas({
           catalogo={catalogo}
           onCatalogoCambiado={setCatalogo}
           imagen={item.ruta}
+          imagenes={imagenesItem.rutas}
+          fotos={imagenesItem.fotos}
+          rutas={item.rutas}
+          union={item.guardado ? undefined : (item.marcas?.union ?? item.revision?.union)}
+          indicadas={item.guardado ? null : item.revision?.indicadas}
+          sobran={item.guardado ? undefined : item.revision?.sobran}
+          onSeparar={item.revision?.union && item.indice === 0 && item.revision.union.fotos > 1 ? () => separar(item) : undefined}
+          onCambioUnion={alCambiarUnion}
           transcripcionId={item.transcripcionId}
           indice={item.indice}
           apuestaId={item.apuestaId ?? null}
@@ -655,7 +802,7 @@ export function RegistroCapturas({
                 onClick={() => descartar(item)}
                 className="h-11 w-full rounded-xl text-sm font-medium text-muted"
               >
-                {variasEnCaptura ? 'Descartar esta apuesta' : 'Descartar esta captura'}
+                {variasEnCaptura || item.misma ? 'Descartar esta apuesta' : 'Descartar esta captura'}
               </button>
             )
           }
@@ -674,8 +821,13 @@ export function RegistroCapturas({
             </>
           ) : (
             <>
-              <p className="font-medium">{TEXTO_PASO[item.paso]}</p>
-              {item.paso === 'leyendo' && <p className="text-sm text-muted">Suele tardar entre 5 y 20 segundos.</p>}
+              <p className="font-medium">{item.misma && item.paso === 'leyendo' ? 'La IA está leyendo las capturas…' : TEXTO_PASO[item.paso]}</p>
+              {item.progreso && <p className="text-sm text-muted">{item.progreso}</p>}
+              {item.paso === 'leyendo' && (
+                <p className="text-sm text-muted">
+                  {(item.rutas?.length ?? 1) > 1 ? 'Una apuesta larga puede tardar de 20 segundos a 2 minutos.' : 'Suele tardar entre 5 y 20 segundos.'}
+                </p>
+              )}
             </>
           )}
         </div>
@@ -683,7 +835,7 @@ export function RegistroCapturas({
 
       {item.paso === 'error' && (
         <div className="space-y-3 px-4">
-          {item.ruta && <VisorCaptura ruta={item.ruta} />}
+          {item.ruta && <VisorCaptura {...imagenesItem} />}
           <div role="alert" className="rounded-2xl border border-red-500/40 bg-red-500/5 p-4 text-sm">
             {item.temporal && <p className="font-semibold">Pendiente de reintentar</p>}
             <p>{item.error}</p>
@@ -712,6 +864,67 @@ export function RegistroCapturas({
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+// Todas las imágenes de una captura de la cola (la primera es la principal).
+function rutasDe(it: Item): string[] {
+  if (it.rutas?.length) return it.rutas
+  if (it.ruta) return [it.ruta]
+  return (it.subidas ?? []).map((s) => s.ruta)
+}
+// Las que se enseñan: en una apuesta separada, solo las de su captura.
+function imagenesDe(it: Item): { rutas: string[]; fotos?: number[] } {
+  const rutas = rutasDe(it)
+  if (!it.misma || !it.indice || !it.fotos) return { rutas, fotos: it.fotos }
+  return { rutas: rutas.filter((_, i) => it.fotos![i] === it.indice) }
+}
+
+// Dos o más capturas elegidas: ¿cada una es una apuesta (como siempre) o son trozos de la misma?
+function ConfirmarTanda({ archivos, onSeguir, onCancelar }: { archivos: File[]; onSeguir: (misma: boolean) => void; onCancelar: () => void }) {
+  const [misma, setMisma] = useState(false)
+  const [fotos, setFotos] = useState<string[]>([])
+  useEffect(() => {
+    const urls = archivos.map((a) => URL.createObjectURL(a))
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- las direcciones temporales solo existen en el navegador
+    setFotos(urls)
+    return () => urls.forEach((u) => URL.revokeObjectURL(u))
+  }, [archivos])
+  const maximo = misma ? MAX_FOTOS_UNIDAS : MAX_LOTE
+  const n = Math.min(archivos.length, maximo)
+  return (
+    <div className="space-y-4 px-4 pt-2">
+      <p className="text-base font-semibold">Has elegido {archivos.length} capturas</p>
+      <ol className="flex gap-2 overflow-x-auto pb-1" aria-label="Capturas elegidas">
+        {fotos.map((u, i) => (
+          <li key={u} className={`relative shrink-0 ${i >= maximo ? 'opacity-30' : ''}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- vista previa local */}
+            <img src={u} alt={`Captura ${i + 1}`} className="h-40 w-24 rounded-xl border border-border bg-surface object-cover object-top" />
+            <span className="absolute left-1 top-1 rounded-full bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">{i + 1}</span>
+          </li>
+        ))}
+      </ol>
+      <label className={`flex min-h-14 cursor-pointer items-start gap-3 rounded-2xl border p-4 ${misma ? 'border-brand bg-brand/5' : 'border-border bg-surface'}`}>
+        <input type="checkbox" checked={misma} onChange={(e) => setMisma(e.target.checked)} className="mt-0.5 size-6 shrink-0 accent-[var(--brand)]" />
+        <span className="min-w-0">
+          <span className="block font-semibold">Son la misma apuesta</span>
+          <span className="block text-sm text-muted">
+            Márcalo si son trozos de una apuesta larga. Se leen juntas (hasta {MAX_FOTOS_UNIDAS}) y sale una sola apuesta, sin selecciones repetidas.
+          </span>
+        </span>
+      </label>
+      {archivos.length > maximo && (
+        <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          Se leerán las {maximo} primeras.{!misma && ' Las demás, en otra tanda.'}
+        </p>
+      )}
+      <button type="button" onClick={() => onSeguir(misma)} className="h-14 w-full rounded-2xl bg-brand text-base font-semibold text-brand-foreground">
+        {misma ? `Leer las ${n} como una apuesta` : `Leer ${n} capturas`}
+      </button>
+      <button type="button" onClick={onCancelar} className="h-11 w-full rounded-xl text-sm font-medium text-muted">
+        Elegir otras
+      </button>
     </div>
   )
 }

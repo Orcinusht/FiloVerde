@@ -6,7 +6,9 @@ import { createClient } from '@/lib/supabase/server'
 import { validarFormulario } from '@/lib/apuestas/formulario'
 import { claveHuella, esCalcada, type HuellaApuesta, type HuellaSeleccion } from '@/lib/apuestas/duplicadas'
 import { esRutaPropia, registrarError, usuarioActual } from '@/lib/server/capturas'
-import { limpiarImagenSiNoSeUsa } from '@/lib/server/pendientes'
+import { apuestasPendientes, limpiarImagenSiNoSeUsa } from '@/lib/server/pendientes'
+import { INDICE_UNIDA, MAX_IMAGENES_LECTURA, indicesADescartar, partesGuardadas } from '@/lib/apuestas/unir-capturas'
+import type { ApuestaPendiente } from '@/lib/apuestas/propuesta'
 import * as catalogo from '@/lib/server/acciones-catalogo'
 import type { Opcion } from '@/lib/apuestas/formulario'
 import { archivarOpcion, crearOpcion as crearOpcionGestion } from '@/lib/server/acciones-opciones'
@@ -27,6 +29,7 @@ export async function guardarApuesta(entrada: {
   id?: string | null
   valores: unknown
   imagen?: string | null
+  imagenes?: unknown // las demás imágenes de la misma lectura (para borrarlas con ella)
   // De qué lectura de la IA y qué apuesta de la captura viene (si viene de una).
   transcripcionId?: string | null
   indice?: number | null
@@ -79,7 +82,7 @@ export async function guardarApuesta(entrada: {
     if (imagen && entrada?.conservarImagen !== true) {
       after(async () => {
         try {
-          await limpiarImagenSiNoSeUsa(await createClient(), imagen)
+          await limpiarImagenSiNoSeUsa(await createClient(), imagen, rutasPropias(entrada?.imagenes, userId))
         } catch (e) {
           registrarError('capturas:borrar-tras-guardar', e)
         }
@@ -128,6 +131,7 @@ export async function borrarApuesta(id: string): Promise<{ ok: boolean; error?: 
 // La imagen se borra solo si ya no la usa nadie (ver limpiarImagenSiNoSeUsa).
 export async function descartarCaptura(entrada: {
   ruta?: string | null
+  rutas?: unknown // las demás imágenes de la misma lectura
   transcripcionId?: string | null
   indice?: number | null
   conservarImagen?: boolean
@@ -146,7 +150,7 @@ export async function descartarCaptura(entrada: {
     }
     if (ruta != null) {
       if (!esRutaPropia(ruta, userId)) return { ok: false }
-      if (!conservar) await limpiarImagenSiNoSeUsa(supabase, ruta)
+      if (!conservar) await limpiarImagenSiNoSeUsa(supabase, ruta, rutasPropias(entrada?.rutas, userId))
     }
     revalidatePath('/apuestas')
     return { ok: true }
@@ -164,9 +168,10 @@ export async function recuperarDescartada(entrada: { transcripcionId?: unknown; 
     const { transcripcionId, indice } = entrada ?? {}
     if (typeof transcripcionId !== 'string' || !UUID.test(transcripcionId)) return { ok: false }
     if (!(Number.isInteger(indice) && (indice as number) >= 0 && (indice as number) < 50)) return { ok: false }
-    const { data, error } = await supabase.from('transcripciones').select('descartadas').eq('id', transcripcionId).maybeSingle()
+    const { data, error } = await supabase.from('transcripciones').select('descartadas, propuesta').eq('id', transcripcionId).maybeSingle()
     if (error || !data) return { ok: false }
-    const descartadas = (data.descartadas ?? []).filter((x: number) => x !== indice)
+    const quitar = indicesADescartar(data.propuesta, indice as number)
+    const descartadas = (data.descartadas ?? []).filter((x: number) => !quitar.includes(x))
     const { error: e2 } = await supabase.from('transcripciones').update({ descartadas }).eq('id', transcripcionId)
     if (e2) registrarError('transcripciones:recuperar', e2)
     return { ok: !e2 }
@@ -178,16 +183,17 @@ export async function recuperarDescartada(entrada: { transcripcionId?: unknown; 
 
 // Fin de una cola de varias apuestas («Terminar» o salir): se borran las capturas que ya no
 // usa nadie (las que aún tienen apuestas sin revisar se conservan). Si algo falla, el borrado
-// automático de las 2 horas lo recoge.
+// automático de las 2 horas lo recoge. Cada elemento: la imagen principal de una lectura, o la
+// lista de todas las suyas (la primera, la principal).
 export async function terminarCola(rutas: unknown): Promise<{ ok: boolean }> {
   try {
     const supabase = await createClient()
     const userId = await usuarioActual(supabase)
     if (!userId || !Array.isArray(rutas)) return { ok: false }
-    const propias = [...new Set(rutas)].filter((r): r is string => esRutaPropia(r, userId)).slice(0, 20)
-    for (const r of propias) {
+    const grupos = rutas.slice(0, 50).map((r) => rutasPropias(Array.isArray(r) ? r : [r], userId)).filter((g) => g.length > 0)
+    for (const [principal, ...otras] of grupos) {
       try {
-        await limpiarImagenSiNoSeUsa(supabase, r)
+        await limpiarImagenSiNoSeUsa(supabase, principal, otras)
       } catch (e) {
         registrarError('capturas:borrar-al-terminar', e)
       }
@@ -200,15 +206,38 @@ export async function terminarCola(rutas: unknown): Promise<{ ok: boolean }> {
   }
 }
 
+const rutasPropias = (lista: unknown, userId: string): string[] =>
+  Array.isArray(lista) ? [...new Set(lista)].filter((r): r is string => esRutaPropia(r, userId)).slice(0, MAX_IMAGENES_LECTURA) : []
+
+// "Son apuestas distintas": la apuesta unida se deja y cada captura pasa a revisarse por su lado,
+// con lo que la IA ya leyó (sin otra lectura ni otro coste).
+export async function separarUnida(entrada: { transcripcionId?: unknown }): Promise<{ ok: true; apuestas: ApuestaPendiente[] } | { ok: false }> {
+  try {
+    const supabase = await createClient()
+    if (!(await usuarioActual(supabase))) return { ok: false }
+    const id = entrada?.transcripcionId
+    if (typeof id !== 'string' || !UUID.test(id)) return { ok: false }
+    const { data, error } = await supabase.from('transcripciones').select('descartadas, propuesta').eq('id', id).maybeSingle()
+    if (error || !data || !partesGuardadas(data.propuesta)) return { ok: false }
+    const descartadas = [...new Set([...(data.descartadas ?? []), INDICE_UNIDA])].sort((a, b) => a - b)
+    const { error: e2 } = await supabase.from('transcripciones').update({ descartadas }).eq('id', id)
+    if (e2) throw e2
+    return { ok: true, apuestas: await apuestasPendientes(supabase, { id }) }
+  } catch (e) {
+    registrarError('transcripciones:separar', e)
+    return { ok: false }
+  }
+}
+
 // Apunta en la lectura de la IA que esa apuesta de la captura no se va a guardar.
 async function marcarDescartada(
   supabase: Awaited<ReturnType<typeof createClient>>,
   transcripcionId: string,
   indice: number,
 ): Promise<boolean> {
-  const { data, error } = await supabase.from('transcripciones').select('descartadas').eq('id', transcripcionId).maybeSingle()
+  const { data, error } = await supabase.from('transcripciones').select('descartadas, propuesta').eq('id', transcripcionId).maybeSingle()
   if (error || !data) return false
-  const descartadas = [...new Set([...(data.descartadas ?? []), indice])].sort((a, b) => a - b)
+  const descartadas = [...new Set([...(data.descartadas ?? []), ...indicesADescartar(data.propuesta, indice)])].sort((a, b) => a - b)
   const { error: e2 } = await supabase.from('transcripciones').update({ descartadas }).eq('id', transcripcionId)
   if (e2) registrarError('transcripciones:descartar', e2)
   return !e2

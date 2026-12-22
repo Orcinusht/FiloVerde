@@ -65,6 +65,8 @@ async function Detalle({ params }: { params: PageProps<'/apuestas/[id]'>['params
     // Solo el día; la hora guardada se conserva si no se cambia el día.
     fecha: isoALocal(apuesta.fecha).slice(0, 10),
     fecha_original: apuesta.fecha,
+    hecha_el: isoALocal(apuesta.hecha_el),
+    hecha_el_original: apuesta.hecha_el ?? '',
     importe: centimosATexto(apuesta.importe),
     cuota_total: cuotaATexto(apuesta.cuota_total),
     ganancia_potencial: centimosATexto(apuesta.ganancia_potencial),

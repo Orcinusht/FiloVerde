@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
+import { MAX_SELECCIONES } from '@/lib/apuestas/formulario'
 import { createClient } from '@/lib/supabase/server'
 import { registrarError, usuarioActual } from '@/lib/server/capturas'
 import { consultarPartidos } from '@/lib/server/api-futbol'
@@ -11,7 +12,7 @@ const Entrada = z.object({
   selecciones: z
     .array(
       z.object({
-        indice: z.number().int().min(0).max(50),
+        indice: z.number().int().min(0).max(MAX_SELECCIONES),
         evento: z.string().max(200),
         fecha: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]),
         hora: z.union([z.literal(''), z.string().regex(/^\d{2}:\d{2}$/)]),
@@ -19,7 +20,7 @@ const Entrada = z.object({
         deporte: z.string().max(60),
       }),
     )
-    .max(30),
+    .max(MAX_SELECCIONES),
 })
 
 // POST /api/futbol/partidos  { selecciones } — partidos oficiales de API-Football para las

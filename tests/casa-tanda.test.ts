@@ -59,7 +59,7 @@ function propuesta(a: Partial<PropuestaIA['apuestas'][number]>): PropuestaIA {
     motivo: null,
     apuestas: [
       {
-        casa: null, casa_distinta: false, tipo: 'simple', fecha: null, importe: 10, cuota_total: '1.85', ganancia_potencial: 18.5,
+        casa: null, casa_distinta: false, n_selecciones_indicadas: 0, tipo: 'simple', fecha: null, importe: 10, cuota_total: '1.85', ganancia_potencial: 18.5,
         estado: null, importe_cobrado: null, promo_tipo: null, promo_cuota_original: null, promo_aumento: null, promo_credito: null,
         selecciones: [sel], dudosos: [], incompleta: false, ...a,
       },
@@ -113,9 +113,9 @@ test('al retomar: la casa elegida se recupera de la lectura guardada (solo si es
   assert.equal(casaIndicadaGuardada(null), null)
 })
 
-test('instrucciones de la IA: versión 8 (desde la 7, con la casa indicada como dato)', () => {
+test('instrucciones de la IA: versión 9 (desde la 7, con la casa indicada como dato)', () => {
   const fuente = readFileSync(new URL('../src/lib/server/ia/transcribir.ts', import.meta.url), 'utf8')
-  assert.match(fuente, /export const VERSION_INSTRUCCIONES = 8\b/)
+  assert.match(fuente, /export const VERSION_INSTRUCCIONES = 9\b/)
   assert.match(fuente, /<casa_indicada>/)
   assert.match(fuente, /"casa_distinta": true SOLO si la captura muestra con claridad/)
 })

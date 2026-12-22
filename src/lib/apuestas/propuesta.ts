@@ -13,7 +13,6 @@ import {
   type MotivoRevision,
 } from './estados.ts'
 import { buscarDeporte, buscarLiga, esMixto, type Catalogo } from './catalogo.ts'
-import { isoALocal, localAIso } from './fechas.ts'
 import {
   ajustarPorTipo,
   MAX_SELECCIONES,
@@ -25,7 +24,7 @@ import {
 import { resultadoPropuesto } from './calculos.ts'
 import { TIPOS_PROMO, esPromoAumento } from './promociones.ts'
 import { avisoDeCasa, type CasaIndicada } from './casa-tanda.ts'
-import { resolverFechaEvento } from './fecha-evento.ts'
+import { resolverFechaEvento, resolverHechaEl } from './fecha-evento.ts'
 
 const textoONulo = z.string().nullable()
 
@@ -54,7 +53,8 @@ export const esquemaApuestaIA = z.object({
     .boolean()
     .describe('true SOLO si hay casa indicada por el usuario y la captura muestra con claridad OTRA casa distinta; si no, false'),
   tipo: z.enum(TIPOS_APUESTA).nullable(),
-  fecha: textoONulo.describe('Cuándo se HIZO la apuesta, si aparece: "YYYY-MM-DD" o "YYYY-MM-DDTHH:MM"'),
+  // v9: texto copiado tal cual (antes, la IA lo convertía). Lo traduce resolverHechaEl().
+  fecha: textoONulo.describe('Cuándo se HIZO la apuesta, si aparece, COPIADO TAL CUAL ("03/12/2026 10:52:30", "Hoy 21:04"); null si no'),
   importe: z.number().nullable().describe('Importe apostado, en unidades de moneda (10.5 = 10,50 €)'),
   cuota_total: textoONulo.describe('Cuota total EXACTAMENTE como aparece'),
   ganancia_potencial: z.number().nullable().describe('Ganancia/retorno potencial total que muestra la captura (incluye lo apostado)'),
@@ -69,6 +69,10 @@ export const esquemaApuestaIA = z.object({
   promo_credito: z.number().nullable().describe('Apuesta asegurada: crédito que devuelven si se pierde, si aparece escrito'),
   selecciones: z.array(esquemaSeleccionIA),
   dudosos: z.array(esquemaDudaIA).describe('SOLO los campos no visibles, borrosos o deducidos. Nunca lo que se lee con claridad'),
+  n_selecciones_indicadas: z
+    .number()
+    .int()
+    .describe('Número de selecciones que la captura DICE que tiene la apuesta ("Combinada de 12", "8 selecciones"); 0 si no lo dice. NO las cuentes tú'),
   incompleta: z.boolean().describe('true si la apuesta está cortada en la captura (sin ninguna selección con su pronóstico completo)'),
 })
 
@@ -96,6 +100,7 @@ export function completarPropuestaAntigua(p: unknown): unknown {
             promo_credito: null,
             incompleta: false,
             casa_distinta: false, // antes de la v7 no existía
+            n_selecciones_indicadas: 0, // antes de la v9 no existía
             ...a,
             // Lecturas anteriores a la v5: sin campo "sustituto" en las selecciones.
             selecciones: Array.isArray((a as { selecciones?: unknown }).selecciones)
@@ -125,6 +130,25 @@ export type Revision = {
   // CLARAMENTE de otra ("La captura parece de X"). Sin casa elegida, null (como antes de la v7).
   casaIndicada?: CasaIndicada | null
   avisoCasa?: string | null
+  indicadas?: number | null // selecciones que la captura DICE que tiene ("Faltan selecciones")
+  sobran?: number // leídas por encima de MAX_SELECCIONES (no caben: se avisa)
+  union?: InfoUnion // varias capturas de la misma apuesta (unir-capturas.ts)
+}
+
+// Varias capturas de la misma apuesta: lo que hay que decidir o comprobar en la revisión.
+export type OpcionConflicto = { valor: string; texto: string; fotos: number[] }
+export type Conflicto = {
+  campo: string // clave del formulario: "importe", "casa_id", "selecciones.3.cuota"…
+  opciones: OpcionConflicto[] // el usuario elige una; nunca se elige sola
+}
+export type InfoUnion = {
+  fotos: number // cuántas capturas se han unido
+  repetidas: number // selecciones que salían en más de una captura (guardadas una vez)
+  conflictos: Conflicto[]
+  dudas: [number, number][] // parejas de selecciones que PODRÍAN ser la misma (se conservan las dos)
+  distintas: boolean // parecen apuestas distintas
+  sinComun: number[] // capturas que no comparten ninguna selección con las demás
+  vacias: number[] // capturas en las que no se ha leído nada de la apuesta
 }
 
 export const MAX_APUESTAS_POR_CAPTURA = 10
@@ -136,6 +160,9 @@ export type ApuestaPendiente = {
   total: number
   posicion?: number // 1.ª, 2.ª… entre las apuestas válidas de la captura
   ruta: string | null
+  rutas?: string[] // todas las imágenes de la lectura, si tiene más de una
+  misma?: boolean // varias capturas de la misma apuesta (unidas o ya separadas)
+  fotos?: number[] // a qué captura pertenece cada una (varios trozos de una muy alta = la misma)
   revision: Revision
 }
 
@@ -187,9 +214,15 @@ export function apuestaARevision(p: ApuestaIA, catalogo?: Catalogo, referencia: 
 
   // Fecha de la apuesta: solo si es válida; si no, vacía (= ahora).
   if (p.fecha) {
-    const iso = localAIso(p.fecha)
-    if (iso) valores.fecha = isoALocal(iso).slice(0, 10) // solo el día (la hora la pone el servidor)
+    const h = resolverHechaEl(p.fecha, referencia)
+    if (h.dia) valores.fecha = h.dia // solo el día (la hora la pone el servidor)
     else marcar('fecha', 'borroso')
+    // "Hecha el": solo si la captura muestra el día y la hora y la IA no los ha deducido.
+    if (h.hechaEl && dudosos.fecha !== 'deducido' && dudosos.fecha !== 'no_visible') {
+      valores.hecha_el = h.hechaEl
+      const motivo = dudosos.fecha ?? (h.motivo ? MOTIVO_FECHA[h.motivo] : undefined)
+      if (motivo) marcar('hecha_el', motivo)
+    }
   }
 
   const importe = eurosACentimos(p.importe)
@@ -299,12 +332,17 @@ export function apuestaARevision(p: ApuestaIA, catalogo?: Catalogo, referencia: 
   // La simple guarda la cuota total en su selección; "mismo partido" sin cuotas propias.
   // (Si la IA dio "simple" con varias selecciones, se deja así: el formulario pedirá decidir.)
   // Casa de la tanda: manda la elegida por el usuario (sin ámbar); la IA solo avisa si ve otra.
+  const n = p.n_selecciones_indicadas
+  const recuento = {
+    ...(n != null && Number.isInteger(n) && n > 0 && n <= 200 ? { indicadas: n } : {}),
+    ...(p.selecciones.length > MAX_SELECCIONES ? { sobran: p.selecciones.length - MAX_SELECCIONES } : {}),
+  }
   if (indicada) {
     valores.casa_id = indicada.id
     delete dudosos.casa_id
-    return { valores: ajustarPorTipo(valores), dudosos, casaDetectada: recortar(p.casa) || null, casaIndicada: indicada, avisoCasa: avisoDeCasa(p, indicada) }
+    return { valores: ajustarPorTipo(valores), dudosos, casaDetectada: recortar(p.casa) || null, casaIndicada: indicada, avisoCasa: avisoDeCasa(p, indicada), ...recuento }
   }
-  return { valores: ajustarPorTipo(valores), dudosos, casaDetectada: recortar(p.casa) || null }
+  return { valores: ajustarPorTipo(valores), dudosos, casaDetectada: recortar(p.casa) || null, ...recuento }
 }
 
 export type RevisionesCaptura = {

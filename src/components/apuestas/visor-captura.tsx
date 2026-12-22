@@ -2,14 +2,16 @@
 
 import { useState } from 'react'
 
-// Muestra la captura para comparar con el formulario. Al tocarla, pantalla completa
-// (se puede ampliar con los dedos).
-export function VisorCaptura({ ruta }: { ruta: string }) {
+// Muestra la captura (o las varias de una misma apuesta) para comparar con el formulario. Al
+// tocarla, pantalla completa: todas seguidas, de arriba abajo (se puede ampliar con los dedos).
+export function VisorCaptura({ rutas, fotos }: { rutas: string[]; fotos?: number[] }) {
   const [grande, setGrande] = useState(false)
-  const [fallo, setFallo] = useState(false)
-  const src = `/api/capturas/ver?ruta=${encodeURIComponent(ruta)}`
+  const [fallos, setFallos] = useState<string[]>([])
+  const visibles = rutas.map((r, i) => ({ r, foto: fotos?.[i], src: `/api/capturas/ver?ruta=${encodeURIComponent(r)}` })).filter((x) => !fallos.includes(x.r))
+  const variasFotos = new Set(fotos ?? []).size > 1
+  const etiqueta = (x: (typeof visibles)[number], i: number) => variasFotos && x.foto !== undefined && visibles[i - 1]?.foto !== x.foto
 
-  if (fallo) {
+  if (visibles.length === 0) {
     return <p className="rounded-xl border border-border bg-surface p-4 text-sm text-muted">No se ha podido cargar la captura.</p>
   }
 
@@ -19,10 +21,22 @@ export function VisorCaptura({ ruta }: { ruta: string }) {
         type="button"
         onClick={() => setGrande(true)}
         className="block w-full overflow-hidden rounded-2xl border border-border bg-surface"
-        aria-label="Ver la captura en grande"
+        aria-label={visibles.length > 1 ? 'Ver las capturas en grande' : 'Ver la captura en grande'}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element -- imagen privada servida por nuestra ruta */}
-        <img src={src} alt="Captura de la apuesta" className="mx-auto max-h-72 w-auto object-contain" onError={() => setFallo(true)} />
+        {visibles.length === 1 ? (
+          // eslint-disable-next-line @next/next/no-img-element -- imagen privada servida por nuestra ruta
+          <img src={visibles[0].src} alt="Captura de la apuesta" className="mx-auto max-h-72 w-auto object-contain" onError={() => setFallos([...fallos, visibles[0].r])} />
+        ) : (
+          <span className="flex gap-2 overflow-x-auto p-2">
+            {visibles.map((x, i) => (
+              <span key={x.r} className="relative shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={x.src} alt={`Captura de la apuesta, imagen ${i + 1}`} className="h-52 w-auto rounded-lg object-contain" onError={() => setFallos((f) => [...f, x.r])} />
+                {etiqueta(x, i) && <span className="absolute left-1 top-1 rounded-full bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">{x.foto}</span>}
+              </span>
+            ))}
+          </span>
+        )}
         <span className="block border-t border-border py-1.5 text-xs text-muted">Toca para ampliar</span>
       </button>
       {grande && (
@@ -38,8 +52,13 @@ export function VisorCaptura({ ruta }: { ruta: string }) {
           >
             Cerrar
           </button>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={src} alt="Captura de la apuesta" className="mx-auto w-full max-w-3xl" />
+          {visibles.map((x, i) => (
+            <div key={x.r}>
+              {etiqueta(x, i) && <p className="px-3 py-2 text-sm font-semibold text-white">Captura {x.foto}</p>}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={x.src} alt="Captura de la apuesta" className="mx-auto w-full max-w-3xl" />
+            </div>
+          ))}
         </div>
       )}
     </>

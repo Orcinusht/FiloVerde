@@ -12,13 +12,13 @@ import { VisorCaptura } from './visor-captura'
 // Captura con 2 o más apuestas válidas: "¿Cuáles quieres guardar?". Marcadas por defecto las que
 // no están ya registradas (misma comparación que el aviso de duplicadas, con tu sesión).
 export function EleccionApuestas({
-  ruta,
+  rutas,
   opciones,
   ignoradas,
   casas,
   onElegir,
 }: {
-  ruta: string | null
+  rutas: string[]
   opciones: { indice: number; revision: Revision }[]
   ignoradas: number
   casas: Opcion[]
@@ -53,7 +53,7 @@ export function EleccionApuestas({
 
   return (
     <div className="space-y-3 px-4">
-      {ruta && <VisorCaptura ruta={ruta} />}
+      {rutas.length > 0 && <VisorCaptura rutas={rutas} />}
       <h2 className="text-base font-semibold">
         He encontrado {opciones.length} apuestas en esta captura. ¿Cuáles quieres guardar?
       </h2>

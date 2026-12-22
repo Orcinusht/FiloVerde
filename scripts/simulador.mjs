@@ -607,11 +607,43 @@ for (const r of Object.values(RESPUESTAS)) {
   for (const a of r.apuestas ?? []) {
     a.incompleta ??= false
     a.casa_distinta ??= false
+    a.n_selecciones_indicadas ??= 0
     a.selecciones = a.selecciones.map(({ evento_fecha, evento_hora, ...s }) =>
       'evento_fecha_texto' in s ? s : { ...s, evento_fecha_texto: [evento_fecha, evento_fecha ? evento_hora : null].filter(Boolean).join(' ') || null },
     )
   }
 }
+// ---------- «Son la misma apuesta»: una entrada por IMAGEN (las une el código de la app) ----------
+const larga = (evento, pronostico, cuota, extra = {}) => ({ evento, liga: 'LaLiga', deporte: 'Fútbol', mercado: '1X2', pronostico, cuota, estado: null, evento_fecha_texto: '12/12/2026 21:00', sustituto: null, cortada: false, ...extra })
+const parte = (imagen, selecciones, extra = {}) => ({
+  imagen, casa: null, casa_distinta: false, tipo: null, fecha: null, importe: null, cuota_total: null, ganancia_potencial: null, estado: null, importe_cobrado: null,
+  promo_tipo: null, promo_cuota_original: null, promo_aumento: null, promo_credito: null, n_selecciones_indicadas: 0, dudosos: [], selecciones, ...extra,
+})
+const partes = (...imagenes) => ({ hay_apuestas: true, motivo: null, imagenes })
+const L = [
+  larga('Cádiz - Huelva', 'Cádiz', '1.30'), larga('Burgos - Lugo', 'Burgos', '1.40'), larga('Soria - Ávila', 'Empate', '3.10'),
+  larga('Zamora - León', 'León', '1.80'), larga('Cuenca - Teruel', 'Teruel', '2.20', { evento_fecha_texto: '13/12/2026 18:30' }),
+]
+const sinCortada = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'cortada'))
+const cabecera = { tipo: 'combinada', importe: 2, cuota_total: '22.35', ganancia_potencial: 44.7, fecha: '10/12/2026 10:52:30' }
+RESPUESTAS.larga_3 = partes(parte(1, [L[0], L[1]], { ...cabecera, n_selecciones_indicadas: 5 }), parte(2, [{ ...L[1], pronostico: 'BURGOS ' }, L[2], L[3]]), parte(3, [L[3], L[4]]))
+RESPUESTAS.larga_faltan = partes(parte(1, [L[0], L[1]], { ...cabecera, importe: 3, n_selecciones_indicadas: 12 }), parte(2, [L[1], L[2]]))
+RESPUESTAS.larga_conflicto = partes(parte(1, [L[0], L[1]], { ...cabecera, importe: 4 }), parte(2, [{ ...L[1], cuota: '1.45' }, L[2]], { importe: 40 }))
+RESPUESTAS.larga_distintas = partes(
+  parte(1, [larga('Jaén - Úbeda', 'Jaén', '1.50'), larga('Lorca - Totana', 'Lorca', '2.00')], { ...cabecera, importe: 6, cuota_total: '3.00', ganancia_potencial: 18 }),
+  parte(2, [larga('Elda - Petrer', 'Elda', '1.70'), larga('Novelda - Aspe', 'Aspe', '2.50')], { ...cabecera, importe: 9, cuota_total: '4.25', ganancia_potencial: 38.25 }),
+)
+RESPUESTAS.larga_60 = partes(
+  ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) =>
+    parte(k + 1, Array.from({ length: k === 7 ? 11 : 8 }, (_, i) => k * 7 + i).map((n) => larga(`Local ${n + 1} - Visita ${n + 1}`, `Local ${n + 1}`, '1.10')), k === 0 ? { ...cabecera, importe: 1, cuota_total: '304.48', ganancia_potencial: 304.48, n_selecciones_indicadas: 60 } : {}),
+  ),
+)
+// Sin marcar la casilla: dos lecturas normales que comparten selección (la app solo lo sugiere).
+RESPUESTAS.trozo_a = con(apuesta({ casa: null, tipo: 'combinada', importe: 7, cuota_total: '4.00', ganancia_potencial: 28, incompleta: false, casa_distinta: false, n_selecciones_indicadas: 0, selecciones: [L[0], L[1]].map(sinCortada) }))
+RESPUESTAS.trozo_b = con(apuesta({ casa: null, tipo: 'combinada', importe: null, cuota_total: null, ganancia_potencial: null, incompleta: false, casa_distinta: false, n_selecciones_indicadas: 0, selecciones: [L[1], L[2]].map(sinCortada) }))
+RESPUESTAS.larga_unida = partes(parte(1, [L[0], L[1]], { ...cabecera, importe: 7, cuota_total: '4.00', ganancia_potencial: 28 }), parte(2, [L[1], L[2]]))
+RESPUESTAS.alta = con(apuesta({ casa: null, tipo: 'combinada', importe: 8, cuota_total: '10.00', ganancia_potencial: 80, incompleta: false, casa_distinta: false, n_selecciones_indicadas: 5, selecciones: L.map(sinCortada) }))
+
 let cola = []
 let cacheCaliente = 0
 let colaInforme = []
@@ -656,6 +688,15 @@ function textoInforme(l) {
   })
 }
 export const llamadasIA = []
+// Ancho y alto de un JPEG (marcador SOF).
+function medidasJpeg(b) {
+  for (let i = 2; i < b.length - 9; ) {
+    if (b[i] !== 0xff) return null
+    if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xc2) return [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)]
+    i += 2 + b.readUInt16BE(i + 2)
+  }
+  return null
+}
 
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
@@ -783,11 +824,16 @@ createServer(async (req, res) => {
       reintentosSdk: req.headers['x-stainless-retry-count'] ?? null,
       model: b.model, beta: req.headers['anthropic-beta'] ?? null, fallbacks: b.fallbacks ?? null, effort: b.output_config?.effort,
       formato: b.output_config?.format?.type, bytesImagen: img ? Buffer.from(img.source.data, 'base64').length : 0,
+      nImagenes: contenido.filter((c) => c.type === 'image').length,
+      medidas: contenido.filter((c) => c.type === 'image').map((c) => medidasJpeg(Buffer.from(c.source.data, 'base64'))),
+      mismaApuesta: sistema.includes('MODO «MISMA APUESTA»'),
       clave: req.headers['x-api-key'] ? 'presente' : 'falta', maxTokens: b.max_tokens,
       instruccionDirecto: sistema.includes('indican solo el momento en que se hizo la CAPTURA'),
       catalogo: (b.messages?.[0]?.content?.find((c) => c.type === 'text' && c.text.startsWith('<catalogo>'))?.text ?? ''),
     })
-    const modo = cola.shift() ?? 'simple'
+    // "modo@15000" = la IA tarda 15 s en contestar.
+    const [modo, demora] = (cola.shift() ?? 'simple').split('@')
+    if (demora) await new Promise((r) => setTimeout(r, Number(demora)))
     if (modo === 'error500') {
       res.writeHead(529, { 'Content-Type': 'application/json' })
       return res.end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }))

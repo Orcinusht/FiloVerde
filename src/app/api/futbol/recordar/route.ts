@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
+import { MAX_SELECCIONES } from '@/lib/apuestas/formulario'
 import { createClient } from '@/lib/supabase/server'
 import { registrarError, usuarioActual } from '@/lib/server/capturas'
 import { recordarElecciones } from '@/lib/server/api-futbol'
@@ -15,7 +16,7 @@ const Entrada = z.object({
       }),
     )
     .min(1)
-    .max(30),
+    .max(MAX_SELECCIONES),
 })
 
 // POST /api/futbol/recordar  { elecciones } — tras GUARDAR una apuesta: recuerda las equivalencias

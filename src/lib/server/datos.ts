@@ -37,6 +37,7 @@ export type DetalleApuesta = {
   estrategia_id: string | null
   tipo: TipoApuesta
   fecha: string
+  hecha_el: string | null
   importe: number
   divisa: string
   cuota_total: number | null
@@ -153,7 +154,7 @@ export async function obtenerApuesta(id: string): Promise<DetalleApuesta | null>
   const { data, error } = await supabase
     .from('apuestas')
     .select(
-      'id, casa_id, estrategia_id, tipo, fecha, importe, divisa, cuota_total, ganancia_potencial, estado, resultado_economico, notas, imagen_origen, en_directo, viendo_partido, precipitada, recuperar_perdidas, promo_tipo, promo_cuota_original, promo_aumento, promo_credito, promo_base, selecciones(evento, liga, deporte, mercado, pronostico, cuota, estado, evento_fecha, evento_hora, orden)',
+      'id, casa_id, estrategia_id, tipo, fecha, hecha_el, importe, divisa, cuota_total, ganancia_potencial, estado, resultado_economico, notas, imagen_origen, en_directo, viendo_partido, precipitada, recuperar_perdidas, promo_tipo, promo_cuota_original, promo_aumento, promo_credito, promo_base, selecciones(evento, liga, deporte, mercado, pronostico, cuota, estado, evento_fecha, evento_hora, orden)',
     )
     .eq('id', id)
     .maybeSingle()

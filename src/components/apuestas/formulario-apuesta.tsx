@@ -16,7 +16,7 @@ import {
 } from '@/lib/apuestas/partidos'
 import { formatoImporte } from '@/lib/apuestas/dinero'
 import { cuotaATexto } from '@/lib/apuestas/cuotas'
-import { formatoFecha } from '@/lib/apuestas/fechas'
+import { formatoFecha, isoALocal } from '@/lib/apuestas/fechas'
 import { resultadoPropuesto } from '@/lib/apuestas/calculos'
 import { cuotaADecimal } from '@/lib/apuestas/cuotas'
 import { centimosATexto, textoACentimos } from '@/lib/apuestas/dinero'
@@ -52,6 +52,7 @@ import {
   sincronizarPromo,
   validarFormulario,
   diaEnMadridTexto,
+  MAX_SELECCIONES,
   type Opcion,
   type ValoresFormulario,
   type ValoresSeleccion,
@@ -72,6 +73,9 @@ import { emojiDeporte } from '@/lib/apuestas/emojis'
 import { SelectorOpcion } from './selector-opcion'
 import { decidirRelleno, esDeFutbol, ladosDelEvento, textoDia, type CampoPartido, type Marcas } from '@/lib/api-futbol/emparejar'
 import type { PartidoCliente, RespuestaConsulta, ResultadoSeleccion } from '@/lib/api-futbol/consulta'
+import type { InfoUnion } from '@/lib/apuestas/propuesta'
+import { quitarSeleccionDeUnion } from '@/lib/apuestas/unir-capturas'
+import { PanelUnion } from './panel-union'
 import { VisorCaptura } from './visor-captura'
 
 type Props = {
@@ -84,6 +88,16 @@ type Props = {
   casas: Opcion[]
   estrategias: Opcion[]
   imagen?: string | null
+  // Varias imágenes (capturas de la misma apuesta, o trozos de una muy alta): las que se enseñan y
+  // todas las de la lectura (para borrarlas al guardar).
+  imagenes?: string[]
+  fotos?: number[]
+  rutas?: string[]
+  union?: InfoUnion
+  indicadas?: number | null // selecciones que la captura dice que tiene
+  sobran?: number // leídas por encima del tope
+  onSeparar?: () => Promise<boolean>
+  onCambioUnion?: (m: { dudosos: Record<string, MotivoRevision>; union: InfoUnion }) => void
   transcripcionId?: string | null
   indice?: number | null
   apuestaId?: string | null
@@ -176,12 +190,27 @@ export function FormularioApuesta(props: Props) {
   const [pedirEleccion, setPedirEleccion] = useState(false) // se pulsó Guardar con el aviso sin resolver
   const consulta = useRef(0) // solo vale la respuesta de la última comprobación
   const refAviso = useRef<HTMLDivElement>(null)
+  const refUnion = useRef<HTMLDivElement>(null)
   const [guardando, iniciar] = useTransition()
+
+  // Varias capturas de la misma apuesta: lo que falta por decidir. Un dato que no coincide deja de
+  // estar pendiente al elegir un valor o al cambiarlo a mano (se quita su marca).
+  const [union, setUnion] = useState<InfoUnion | null>(props.union ?? null)
+  const [separando, setSeparando] = useState(false)
 
   const tipo: TipoApuesta = esTipoApuesta(valores.tipo) ? valores.tipo : 'simple'
   const estado = esEstadoApuesta(valores.estado) ? valores.estado : 'pendiente'
   const avisos = useMemo(() => validarFormulario(valores).avisos, [valores])
   const nDudosos = Object.values(dudosos).filter(esAmbar).length
+  const porElegir = (union?.conflictos ?? []).filter(
+    (c) => dudosos[c.campo] === 'no_coincide' && !(c.campo.endsWith('.cuota') && (tipo === 'simple' || tipo === 'mismo_partido')),
+  )
+  const leidas = valores.selecciones.filter((s) => s.pronostico.trim() || s.evento.trim()).length
+  const faltan = !apuestaId && modo === 'revision' && props.indicadas ? props.indicadas - leidas : 0
+  const onCambioUnion = props.onCambioUnion
+  useEffect(() => {
+    if (union) onCambioUnion?.({ dudosos, union })
+  }, [dudosos, union, onCambioUnion])
 
   // Comprobación al abrir y ~0,6 s después de cada cambio. Las respuestas antiguas se ignoran.
   const casaPendiente =
@@ -565,6 +594,20 @@ export function FormularioApuesta(props: Props) {
     }))
   }
 
+  // Varias capturas: el usuario elige el valor bueno de un dato que no coincidía.
+  function elegirValor(campo: string, valor: string) {
+    const m = /^selecciones\.(\d+)\.(\w+)$/.exec(campo)
+    if (m) return cambiarSeleccion(Number(m[1]), m[2] as keyof ValoresSeleccion, valor)
+    if (campo === 'casa_id') return void usarCasaDeLaCaptura(valor)
+    if (campo === 'estado') return cambiarEstado(valor)
+    if (campo === 'tipo') {
+      quitarMarca('tipo')
+      if (esTipoApuesta(valor)) pedirCambioTipo(valor)
+      return
+    }
+    cambiar(campo as keyof ValoresFormulario, valor)
+  }
+
   // "Mismo partido": partido, liga, deporte, fecha y hora valen para todas las selecciones.
   function cambiarComun(clave: (typeof CAMPOS_COMUNES)[number], valor: string) {
     quitarMarca(...valores.selecciones.map((_, i) => `selecciones.${i}.${clave}`))
@@ -756,6 +799,7 @@ export function FormularioApuesta(props: Props) {
         }
         return n
       })
+      setUnion((u) => (u ? valores.selecciones.reduceRight((x, _, j) => (j === conservar ? x : quitarSeleccionDeUnion(x, j)), u) : u))
     }
   }
 
@@ -773,6 +817,7 @@ export function FormularioApuesta(props: Props) {
   }
 
   function quitarSeleccion(i: number) {
+    setUnion((u) => (u ? quitarSeleccionDeUnion(u, i) : u))
     setValores((v) => ({ ...v, selecciones: v.selecciones.filter((_, j) => j !== i) }))
     // Las marcas de las selecciones siguientes se desplazan una posición.
     setDudosos((d) => {
@@ -792,6 +837,13 @@ export function FormularioApuesta(props: Props) {
 
   function guardar(saltarComprobacion = false) {
     setErrorGeneral(null)
+    if (porElegir.length > 0) {
+      setErrorGeneral(
+        porElegir.length === 1 ? 'Hay un dato que no coincide entre las capturas: elige el bueno arriba.' : `Hay ${porElegir.length} datos que no coinciden entre las capturas: elige los buenos arriba.`,
+      )
+      refUnion.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      return
+    }
     const aGuardar = ajustarPorTipo(valores)
     const local = validarFormulario(aGuardar)
     if (!local.ok) {
@@ -815,6 +867,7 @@ export function FormularioApuesta(props: Props) {
         id: apuestaId ?? null,
         valores: aGuardar,
         imagen: imagen ?? null,
+        imagenes: props.rutas,
         transcripcionId: props.transcripcionId ?? null,
         indice: props.indice ?? null,
         conservarImagen: props.conservarImagen === true,
@@ -886,7 +939,50 @@ export function FormularioApuesta(props: Props) {
       }}
       noValidate
     >
-      {modo === 'revision' && imagen && <VisorCaptura ruta={imagen} />}
+      {modo === 'revision' && imagen && <VisorCaptura rutas={props.imagenes ?? [imagen]} fotos={props.fotos} />}
+
+      {union && modo === 'revision' && !apuestaId && (
+        <div ref={refUnion} className="scroll-mt-4">
+          <PanelUnion
+            union={union}
+            porElegir={porElegir}
+            selecciones={valores.selecciones}
+            onElegir={elegirValor}
+            onQuitar={quitarSeleccion}
+            onDistintas={(par) => {
+              const quedan = union.dudas.filter((d) => d !== par)
+              setUnion({ ...union, dudas: quedan })
+              const claves = par.filter((i) => !quedan.some((d) => d.includes(i))).map((i) => `selecciones.${i}.pronostico`)
+              quitarMarca(...claves.filter((c) => dudosos[c] === 'posible_repetida'))
+            }}
+            separando={separando}
+            onSeparar={
+              props.onSeparar &&
+              (async () => {
+                setSeparando(true)
+                setErrorGeneral(null)
+                if (!(await props.onSeparar!())) {
+                  setSeparando(false)
+                  setErrorGeneral('No se han podido separar. Inténtalo de nuevo.')
+                }
+              })
+            }
+          />
+        </div>
+      )}
+      {errorCasa && porElegir.some((c) => c.campo === 'casa_id') && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{errorCasa}</p>}
+
+      {faltan > 0 && (
+        <p role="alert" data-faltan="" className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          <strong>Faltan selecciones.</strong> La captura dice que la apuesta tiene {props.indicadas} y {leidas === 1 ? 'solo hay 1' : `hay ${leidas}`}. Añade{' '}
+          {faltan === 1 ? 'la que falta' : `las ${faltan} que faltan`} a mano, o descártala y vuelve a subirla con todas las capturas.
+        </p>
+      )}
+      {!!props.sobran && !apuestaId && (
+        <p role="alert" data-sobran="" className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          <strong>La apuesta supera el máximo de {MAX_SELECCIONES} selecciones.</strong> {props.sobran === 1 ? 'La última no se guarda' : `Las ${props.sobran} últimas no se guardan`}: anótalo si te hace falta.
+        </p>
+      )}
 
       {duplicada && duplicada.clave !== aceptada && (
         <AvisoDuplicada
@@ -1074,6 +1170,27 @@ export function FormularioApuesta(props: Props) {
             </button>
           )}
         </Campo>
+
+        <div role="group" aria-label="Hecha el" className="space-y-2">
+          <Campo etiqueta="Hecha el (opcional)" ayuda="Día y hora en que la hiciste de verdad, si lo sabes. No cambia el día de la apuesta." {...p('hecha_el')}>
+            <Entrada type="date" value={valores.hecha_el.slice(0, 10).replace(/^T.*/, '')} onChange={(d) => cambiar('hecha_el', unirHechaEl(d, horaDe(valores.hecha_el)))} marca={dudosos.hecha_el} conError={!!errores.hecha_el} />
+          </Campo>
+          <Campo etiqueta="Hora en que la hiciste">
+            <SelectorHora valor={horaDe(valores.hecha_el)} onCambio={(h) => cambiar('hecha_el', unirHechaEl(valores.hecha_el.slice(0, 10).replace(/^T.*/, ''), h))} marcado={esAmbar(dudosos.hecha_el)} conError={!!errores.hecha_el} etiquetaMinuto="Minuto en que la hiciste" />
+          </Campo>
+          <div className="flex gap-2">
+            {!valores.hecha_el && (
+              <button type="button" onClick={() => cambiar('hecha_el', isoALocal(new Date().toISOString()))} className="h-11 rounded-xl border border-border bg-surface px-4 text-sm font-semibold">
+                Ahora
+              </button>
+            )}
+            {valores.hecha_el && (
+              <button type="button" onClick={() => cambiar('hecha_el', '')} className="h-11 rounded-xl px-3 text-sm font-medium text-muted">
+                Quitar fecha y hora
+              </button>
+            )}
+          </div>
+        </div>
 
         <Campo etiqueta="Estrategia (opcional)" {...p('estrategia_id')}>
           <SelectorOpcion
@@ -2046,6 +2163,10 @@ function nombreComun(c: string) {
   return { evento: 'partido', liga: 'liga', deporte: 'deporte', evento_fecha: 'día', evento_hora: 'hora' }[c] ?? c
 }
 
+
+// "Hecha el" = "AAAA-MM-DDTHH:MM"; mientras se rellena puede faltar el día o la hora (al guardar se avisa).
+const horaDe = (v: string) => (v.includes('T') ? v.split('T')[1] : '')
+const unirHechaEl = (dia: string, hora: string) => (hora ? `${dia}T${hora}` : dia)
 
 function porNombre(a: Opcion, b: Opcion) {
   return a.nombre.localeCompare(b.nombre, 'es')

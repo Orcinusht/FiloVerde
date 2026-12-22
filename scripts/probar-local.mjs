@@ -74,7 +74,7 @@ const bien = (t) => console.log(`  ✅ ${t}`)
 // ---------- arrancar ----------
 paso('Arrancando simulador y compilando la app (1–2 min)…')
 await arrancar('node', ['scripts/simulador.mjs'], /Simulador listo/)
-execSync('npx next build', { cwd: ROOT, env, stdio: 'ignore' })
+execSync('npx next build', { cwd: ROOT, env, stdio: 'pipe' })
 await arrancar('npx', ['next', 'start', '-p', '3100'], /Ready in/)
 bien('App en marcha en ' + APP)
 
@@ -135,6 +135,8 @@ async function subirArchivos(archivos, casa = 'Que la detecte la IA') {
   await selector.waitFor({ timeout: 15000 })
   await selector.selectOption({ label: casa })
   await pag.locator('input[type=file][multiple]').setInputFiles(archivos)
+  // Con 2 o más, primero pregunta si son la misma apuesta (sin marcar = como siempre).
+  if (Array.isArray(archivos) && archivos.length > 1) await pag.getByRole('button', { name: /^Leer \d+ capturas$/ }).click()
 }
 paso('Lista vacía')
 await pag.goto(`${APP}/apuestas`)

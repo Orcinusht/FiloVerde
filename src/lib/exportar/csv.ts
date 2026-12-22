@@ -132,6 +132,7 @@ export type ApuestaExportar = {
   promo_credito: number | null
   created_at: string
   updated_at: string
+  hecha_el: string | null
 }
 
 export const COLUMNAS_APUESTAS: Columna<ApuestaExportar>[] = [
@@ -160,6 +161,8 @@ export const COLUMNAS_APUESTAS: Columna<ApuestaExportar>[] = [
   { cabecera: 'promo_credito', valor: (a) => celdaDinero(a.promo_credito) },
   { cabecera: 'creada', valor: (a) => celdaFechaHora(a.created_at) },
   { cabecera: 'modificada', valor: (a) => celdaFechaHora(a.updated_at) },
+  // Al final para no mover las columnas de las copias anteriores. Vacía = no se sabe.
+  { cabecera: 'hecha_el', valor: (a) => celdaFechaHora(a.hecha_el) },
 ]
 
 export type SeleccionExportar = {

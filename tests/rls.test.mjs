@@ -1150,3 +1150,30 @@ test('La migración del informe con IA se puede pegar dos veces sin errores', as
   assert.equal(rows[0].n, 3)
   await como(ANA, async (tx) => assert.equal(await cuantas(tx, 'informes_ia'), 1, 'los datos siguen'))
 })
+
+test('"Hecha el": migración repetible; se guarda, se conserva si no se envía y se puede vaciar; fecha no cambia', async () => {
+  const sql = readFileSync(join(ROOT, 'supabase/migrations/20261222000001_registro_hecha_el.sql'), 'utf8')
+  const antes = (await db.query(`select id, fecha, importe, estado, updated_at from apuestas order by id`)).rows
+  await db.exec(sql)
+  await db.exec(sql)
+  assert.deepEqual((await db.query(`select id, fecha, importe, estado, updated_at from apuestas order by id`)).rows, antes, 'las apuestas que ya había no cambian')
+
+  await como(ANA, async (tx) => {
+    const base = { tipo: 'simple', importe: 1000, cuota_total: 2, estado: 'pendiente', fecha: '2026-12-05T20:00:00Z' }
+    const sel = JSON.stringify([{ evento: 'A - B', deporte: 'Fútbol', pronostico: 'A', estado: 'pendiente' }])
+    const guardar = async (id, extra) => (await tx.query(`select public.guardar_apuesta($1, $2::jsonb, $3::jsonb) as id`, [id, JSON.stringify({ ...base, ...extra }), sel])).rows[0].id
+    const leer = async (id) => (await tx.query(`select hecha_el, fecha from apuestas where id = $1`, [id])).rows[0]
+    const id = await guardar(null, { hecha_el: '2026-12-03T09:52:00Z' })
+    assert.equal((await leer(id)).hecha_el.toISOString(), '2026-12-03T09:52:00.000Z')
+    assert.equal((await leer(id)).fecha.toISOString(), '2026-12-05T20:00:00.000Z', 'la fecha del Análisis es la de siempre')
+    await guardar(id, {}) // la app publicada en main no lo envía
+    assert.equal((await leer(id)).hecha_el.toISOString(), '2026-12-03T09:52:00.000Z', 'se conserva')
+    await guardar(id, { hecha_el: null })
+    assert.equal((await leer(id)).hecha_el, null, 'vaciarlo lo borra')
+    assert.equal((await leer(await guardar(null, {}))).hecha_el, null, 'sin dato, vacío')
+  })
+  // Otro usuario no la ve ni la cambia, y un visitante no puede usar la función.
+  await como(BETO, async (tx) => assert.equal((await tx.query(`update apuestas set hecha_el = now() where user_id = $1 returning id`, [ANA])).rows.length, 0))
+  const { rows } = await db.query(`select has_function_privilege('anon', 'public.guardar_apuesta(uuid, jsonb, jsonb)', 'execute') as p, prosecdef from pg_proc where proname = 'guardar_apuesta'`)
+  assert.deepEqual(rows[0], { p: false, prosecdef: false }, 'sigue corriendo con los permisos del usuario')
+})
