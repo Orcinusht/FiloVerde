@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { PageHeader } from '@/components/page-header'
 import { ListaApuestas } from '@/components/apuestas/lista-apuestas'
+import { AvisoRecibidas } from '@/components/apuestas/aviso-recibidas'
 import { ChipPorResolver } from '@/components/apuestas/chip-por-resolver'
 
 export const metadata = { title: 'Apuestas · Filoverde' }
@@ -26,6 +27,7 @@ export default function Page({ searchParams }: PageProps<'/apuestas'>) {
           </div>
         }
       />
+      <AvisoRecibidas />
       <Suspense fallback={<Cargando />}>
         <ListaApuestas searchParams={searchParams} />
       </Suspense>

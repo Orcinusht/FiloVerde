@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { descartarCaptura, recuperarDescartada, separarUnida, terminarCola } from '@/app/(app)/apuestas/actions'
@@ -16,6 +16,8 @@ import { CASA_IA, TEXTO_CASA_IA, opcionesCasaTanda } from '@/lib/apuestas/casa-t
 import { MAX_INTENTOS, esperaAntesDeReintentar, pausaLoteTrasLimite } from '@/lib/apuestas/reintentos-ia'
 import { VisorCaptura } from './visor-captura'
 import { EleccionApuestas } from './eleccion-apuestas'
+import { Recibidas, type ArchivoRecibido } from './recibidas'
+import { borrarRecibidas } from './aviso-recibidas'
 import { estadoCola, resumenCola, siguientePendiente, type EstadoItemCola, paraDescartarTodas } from '@/lib/apuestas/cola'
 
 export const MAX_LOTE = 5
@@ -27,6 +29,7 @@ type Paso = 'esperando' | 'reduciendo' | 'subiendo' | 'leyendo' | 'eligiendo' | 
 type Item = {
   clave: string
   archivos?: File[] // una captura; varias si «Son la misma apuesta»
+  recibidas?: string[] // vienen del Atajo del iPhone: se quitan del buzón cuando ya están leídas
   paso: Paso
   progreso?: string // «Captura 2 de 5»
   ruta?: string | null // imagen principal (la primera)
@@ -81,12 +84,14 @@ export function RegistroCapturas({
   pendientes = [],
   catalogo: catalogoInicial,
   casaInicial = CASA_IA,
+  abrirRecibidas = false,
 }: {
   casas: Opcion[]
   estrategias: Opcion[]
   catalogo: Catalogo
   pendientes?: ApuestaPendiente[] // para retomar una revisión a medias
   casaInicial?: string // "Casa de esta tanda" preseleccionada ('' = que la detecte la IA)
+  abrirRecibidas?: boolean // vienes del aviso «Has recibido N capturas del iPhone»
 }) {
   // Casa de esta tanda: se elige antes de subir y viaja con cada captura a la lectura de la IA.
   const [casaTanda, setCasaTanda] = useState(casaInicial)
@@ -109,6 +114,9 @@ export function RegistroCapturas({
   )
   // Dos o más capturas elegidas: antes de leerlas se pregunta si son la misma apuesta.
   const [porConfirmar, setPorConfirmar] = useState<File[] | null>(null)
+  // Las que vienen del iPhone: su id en el buzón, en el mismo orden que `porConfirmar`.
+  const [idsRecibidas, setIdsRecibidas] = useState<string[] | null>(null)
+  const [abrirSola, setAbrirSola] = useState(abrirRecibidas) // solo la primera vez
   const [actual, setActual] = useState(0)
   // Partidos de las apuestas anteriores de la tanda (guardadas o editadas): rellenan el mismo partido.
   const clavesAnteriores = items
@@ -328,6 +336,7 @@ export function RegistroCapturas({
       const ignoradas = typeof j.ignoradas === 'number' ? j.ignoradas : 0
       const transcripcionId = (j.transcripcionId as string) ?? null
       await cerrarSustituidas(item)
+      quitarDelBuzon(item)
       const imagenes = { ruta, rutas, fotos, misma: item.misma }
       const opciones = revisiones.map((revision, i) => ({ indice: indices?.[i] ?? i, revision }))
       // Con 2 o más apuestas válidas, primero se elige cuáles guardar.
@@ -382,16 +391,26 @@ export function RegistroCapturas({
   function elegir(lista: FileList | null) {
     if (!lista || lista.length === 0) return
     const archivos = Array.from(lista)
+    setIdsRecibidas(null)
     if (archivos.length > 1) {
       setPorConfirmar(archivos)
       window.scrollTo({ top: 0 })
     } else empezar(archivos, false)
   }
 
-  function empezar(archivos: File[], misma: boolean) {
+  function abrirDelBuzon(lista: ArchivoRecibido[]) {
+    setAbrirSola(false)
+    setIdsRecibidas(lista.map((x) => x.id))
+    setPorConfirmar(lista.map((x) => x.archivo))
+    window.scrollTo({ top: 0 })
+  }
+
+  // `ids`: las del buzón del iPhone (se quitan de allí al leerlas).
+  function empezar(archivos: File[], misma: boolean, ids: string[] | null = null) {
     const maximo = misma ? MAX_FOTOS_UNIDAS : MAX_LOTE
     setPorConfirmar(null)
     setAviso(archivos.length > maximo ? `Has elegido ${archivos.length}; se procesan las ${maximo} primeras.${misma ? '' : ' Las demás, en otra tanda.'}` : null)
+    setIdsRecibidas(null)
     const usar = archivos.slice(0, maximo)
     const grupos = misma ? [usar] : usar.map((a) => [a])
     const nuevos: Item[] = grupos.map((g, i) => ({
@@ -400,6 +419,7 @@ export function RegistroCapturas({
       paso: 'esperando',
       casaId: casaTanda,
       ...(misma ? { misma: true } : {}),
+      ...(ids ? { recibidas: misma ? ids.slice(0, maximo) : [ids[i]] } : {}),
     }))
     terminada.current = false
     poner(nuevos)
@@ -442,6 +462,7 @@ export function RegistroCapturas({
 
   async function descartar(item: Item) {
     await cerrarSustituidas(item)
+    quitarDelBuzon(item)
     // Si otras apuestas de esta captura siguen en la cola, la imagen no se borra
     // (el servidor lo comprueba: solo se borra cuando ya no la usa nadie).
     if (!item.ruta && item.subidas?.length) await descartarCaptura({ ruta: item.subidas[0].ruta, rutas: rutasDe(item) })
@@ -468,6 +489,7 @@ export function RegistroCapturas({
       const it = itemsRef.current.find((i) => i.clave === x.clave)
       if (!it) continue
       await cerrarSustituidas(it)
+      quitarDelBuzon(it)
       for (const indice of x.indices) {
         if (it.ruta || it.transcripcionId) {
           await descartarCaptura({ ruta: it.ruta ?? null, rutas: rutasDe(it), transcripcionId: it.transcripcionId ?? null, indice, conservarImagen: true }).catch(() => null)
@@ -570,13 +592,22 @@ export function RegistroCapturas({
   }
 
   if (porConfirmar) {
-    return <ConfirmarTanda archivos={porConfirmar} onSeguir={(misma) => empezar(porConfirmar, misma)} onCancelar={() => setPorConfirmar(null)} />
+    return (
+      <ConfirmarTanda
+        archivos={porConfirmar}
+        recibidas={idsRecibidas != null}
+        casa={idsRecibidas ? <CasaDeLaTanda casas={casas} valor={casaTanda} onCambio={setCasaTanda} /> : null}
+        onSeguir={(misma) => empezar(porConfirmar, misma, idsRecibidas)}
+        onCancelar={() => setPorConfirmar(null)}
+      />
+    )
   }
 
   // ---------- Pantalla de elegir capturas ----------
   if (items.length === 0) {
     return (
       <div className="space-y-4 px-4 pt-2">
+        <Recibidas abrirSola={abrirSola} onAbrir={abrirDelBuzon} />
         <p className="text-sm text-muted">
           Elige hasta {MAX_LOTE} capturas de tus apuestas. La IA las lee y tú revisas cada una antes de guardarla. ¿Una apuesta muy larga? Elige
           todas sus capturas juntas (hasta {MAX_FOTOS_UNIDAS}).
@@ -784,6 +815,7 @@ export function RegistroCapturas({
           }
           onGuardada={(id, valores) => {
             void cerrarSustituidas(item)
+            quitarDelBuzon(item)
             actualizar(item.clave, { estado: 'guardada', apuestaId: id, guardado: valores, paso: 'lista' })
             avanzar()
           }}
@@ -869,6 +901,11 @@ export function RegistroCapturas({
   )
 }
 
+// Ya leída (o descartada, o guardada a mano): fuera del buzón. Si falla, caduca sola a las 24 h.
+function quitarDelBuzon(it: Item) {
+  if (it.recibidas?.length) void borrarRecibidas(it.recibidas)
+}
+
 // Dos lecturas unidas en una: las sueltas se dan por descartadas (repetirlo no cambia nada), también si
 // la conjunta falla y se descarta o se rellena a mano. Así no vuelven a «sin revisar».
 async function cerrarSustituidas(it: Item) {
@@ -890,7 +927,20 @@ function imagenesDe(it: Item): { rutas: string[]; fotos?: number[] } {
 }
 
 // Dos o más capturas elegidas: ¿cada una es una apuesta (como siempre) o son trozos de la misma?
-function ConfirmarTanda({ archivos, onSeguir, onCancelar }: { archivos: File[]; onSeguir: (misma: boolean) => void; onCancelar: () => void }) {
+// Con las recibidas del iPhone se elige aquí también la casa, y pasa por aquí aunque sea solo una.
+function ConfirmarTanda({
+  archivos,
+  recibidas,
+  casa,
+  onSeguir,
+  onCancelar,
+}: {
+  archivos: File[]
+  recibidas: boolean
+  casa: ReactNode
+  onSeguir: (misma: boolean) => void
+  onCancelar: () => void
+}) {
   const [misma, setMisma] = useState(false)
   const [fotos, setFotos] = useState<string[]>([])
   useEffect(() => {
@@ -903,7 +953,9 @@ function ConfirmarTanda({ archivos, onSeguir, onCancelar }: { archivos: File[]; 
   const n = Math.min(archivos.length, maximo)
   return (
     <div className="space-y-4 px-4 pt-2">
-      <p className="text-base font-semibold">Has elegido {archivos.length} capturas</p>
+      <p className="text-base font-semibold">
+        {recibidas ? 'Has recibido' : 'Has elegido'} {archivos.length} {archivos.length === 1 ? 'captura' : 'capturas'}
+      </p>
       <ol className="flex gap-2 overflow-x-auto pb-1" aria-label="Capturas elegidas">
         {fotos.map((u, i) => (
           <li key={u} className={`relative shrink-0 ${i >= maximo ? 'opacity-30' : ''}`}>
@@ -913,6 +965,8 @@ function ConfirmarTanda({ archivos, onSeguir, onCancelar }: { archivos: File[]; 
           </li>
         ))}
       </ol>
+      {casa}
+      {archivos.length > 1 && (
       <label className={`flex min-h-14 cursor-pointer items-start gap-3 rounded-2xl border p-4 ${misma ? 'border-brand bg-brand/5' : 'border-border bg-surface'}`}>
         <input type="checkbox" checked={misma} onChange={(e) => setMisma(e.target.checked)} className="mt-0.5 size-6 shrink-0 accent-[var(--brand)]" />
         <span className="min-w-0">
@@ -922,16 +976,17 @@ function ConfirmarTanda({ archivos, onSeguir, onCancelar }: { archivos: File[]; 
           </span>
         </span>
       </label>
+      )}
       {archivos.length > maximo && (
         <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
           Se leerán las {maximo} primeras.{!misma && ' Las demás, en otra tanda.'}
         </p>
       )}
       <button type="button" onClick={() => onSeguir(misma)} className="h-14 w-full rounded-2xl bg-brand text-base font-semibold text-brand-foreground">
-        {misma ? `Leer las ${n} como una apuesta` : `Leer ${n} capturas`}
+        {misma ? `Leer las ${n} como una apuesta` : n === 1 ? 'Leer la captura' : `Leer ${n} capturas`}
       </button>
       <button type="button" onClick={onCancelar} className="h-11 w-full rounded-xl text-sm font-medium text-muted">
-        Elegir otras
+        {recibidas ? 'Ahora no' : 'Elegir otras'}
       </button>
     </div>
   )

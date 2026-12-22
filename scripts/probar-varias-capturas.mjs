@@ -4,7 +4,7 @@
 
 import { spawn, execSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -351,6 +351,129 @@ const [cab, ...filas] = csv.replace('\ufeff', '').trim().split('\r\n').map((l) =
 assert.equal(cab.at(-1), 'hecha_el')
 assert.equal(filas.filter((f) => f.at(-1) === '2026-12-10 10:52').length >= 1, true)
 bien('«Ahora», conservar, quitar y columna en el CSV')
+
+paso('Compartir desde el iPhone (Atajo): código, envío sin sesión, buzón y lectura')
+const URL_ATAJO = `${APP}/api/compartir`
+await pag.goto(`${APP}/ajustes/compartir`)
+await boton('Crear mi código').click()
+const codigo = (await pag.locator('[data-codigo-nuevo]').innerText()).trim()
+assert.match(codigo, /^fv_[\w-]{43}$/)
+assert.equal((await pag.locator('[data-direccion]').innerText()).trim(), URL_ATAJO)
+await sinDesborde('instrucciones del Atajo')
+await foto('20-atajo-instrucciones')
+const filaCodigo = await sql(`select huella, pista from codigos_subida`)
+assert.equal(JSON.stringify(filaCodigo).includes(codigo), false, 'en la base de datos solo está la huella')
+await pag.reload()
+await pag.getByText('Código activo, acaba en').waitFor()
+assert.equal((await pag.content()).includes(codigo), false, 'el código no se vuelve a enseñar')
+
+// Como lo haría el iPhone: una petición por imagen, en JPEG, sin cookies.
+const jpg = async (ruta) => {
+  const p = await navegador.newPage()
+  const b64 = await p.evaluate(async (src) => {
+    const i = new Image()
+    i.src = src
+    await i.decode()
+    const c = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight })
+    c.getContext('2d').drawImage(i, 0, 0)
+    return c.toDataURL('image/jpeg', 0.8).split(',')[1]
+  }, `data:image/png;base64,${readFileSync(ruta).toString('base64')}`)
+  await p.close()
+  return Buffer.from(b64, 'base64')
+}
+const enviar = async (body, cab = {}) => {
+  const r = await fetch(URL_ATAJO, { method: 'POST', redirect: 'manual', headers: { codigo, envio: '111', 'Content-Type': 'image/jpeg', ...cab }, body })
+  return [r.status, await r.text()]
+}
+const fotosEnvio = [await jpg(caps[0]), await jpg(caps[1]), await jpg(caps[2])]
+await pag.goto(`${APP}/apuestas`)
+await pag.waitForLoadState('networkidle')
+assert.equal(await pag.locator('[data-recibidas]').count(), 0)
+for (const [i, f] of fotosEnvio.entries()) assert.deepEqual(await enviar(f), [200, `✅ Captura ${i + 1} enviada`])
+const antesIA = (await sql(`select count(*)::int n from transcripciones`))[0].n
+// Al volver a la app (ya abierta detrás) sale el aviso sin recargar.
+await pag.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+await pag.getByText('Has recibido 3 capturas del iPhone.').waitFor()
+await foto('21-aviso-recibidas')
+await cola(['larga_3'])
+await pag.locator('[data-recibidas]').click()
+await pag.getByText('Has recibido 3 capturas', { exact: true }).waitFor()
+await pag.getByLabel('Casa de esta tanda').selectOption({ label: 'Que la detecte la IA' })
+await foto('22-recibidas-casilla')
+// «Ahora no»: siguen en el buzón y no se vuelven a abrir solas.
+await boton('Ahora no').click()
+await pag.locator('[data-envio]').getByText('3 capturas').waitFor()
+await pag.waitForTimeout(400)
+await boton('Abrir').waitFor()
+assert.equal((await sql(`select count(*)::int n from transcripciones`))[0].n, antesIA, 'la IA no lee nada hasta que se abre')
+await foto('23-buzon')
+await boton('Abrir').click()
+await pag.getByRole('checkbox', { name: /Son la misma apuesta/ }).check()
+await boton('Leer las 3 como una apuesta').click()
+await union.waitFor({ timeout: 30000 })
+assert.equal((await sql(`select count(*)::int n from transcripciones`))[0].n, antesIA + 1, 'una lectura, un coste')
+await hasta(async () => (await sql(`select count(*)::int n from capturas_recibidas`))[0].n === 0, 'el buzón queda vacío al leerlas')
+await boton('Descartar esta apuesta').click()
+await enLista()
+bien('Código que solo se ve una vez · 3 enviadas y agrupadas · aviso al volver · casilla · una lectura · buzón vacío')
+
+paso('Atajo: captura muy alta, una sola, y elegir de la galería sin mezclar')
+const altaJpg = await jpg(capAlta)
+assert.deepEqual(await enviar(altaJpg, { envio: '222' }), [200, '✅ Captura 1 enviada'])
+const guardada = (await sql(`select encode(imagen, 'base64') b from capturas_recibidas`))[0].b.replace(/\s/g, '')
+assert.equal(guardada, altaJpg.toString('base64'), 'llega tal cual, sin encoger')
+await cola(['alta'])
+await pag.goto(`${APP}/apuestas/nueva?recibidas=1`)
+await pag.getByText('Has recibido 1 captura', { exact: true }).waitFor()
+await boton('Ahora no').click()
+// Una elegida a mano no vacía el buzón.
+await pag.locator('input[type=file][multiple]').setInputFiles(caps[4])
+await pag.getByLabel('Pronóstico', { exact: true }).first().waitFor({ timeout: 30000 })
+await pag.waitForTimeout(500)
+assert.equal((await sql(`select count(*)::int n from capturas_recibidas`))[0].n, 1, 'la del iPhone sigue esperando')
+await pag.getByRole('button', { name: /^Descartar esta/ }).last().click()
+await enLista()
+await cola(['alta'])
+await pag.locator('[data-recibidas]').click()
+await boton('Leer la captura').click()
+await pag.getByLabel('Pronóstico', { exact: true }).first().waitFor({ timeout: 30000 })
+assert.ok((await llamadas()).at(-1).nImagenes >= 5, 'cortada en trozos')
+await hasta(async () => (await sql(`select count(*)::int n from capturas_recibidas`))[0].n === 0, 'fuera del buzón')
+await pag.getByRole('button', { name: /^Descartar esta/ }).last().click()
+await enLista()
+bien('La alta llega entera y se corta en la app; las del buzón y las de la galería no se mezclan')
+
+paso('Atajo: errores claros y seguridad')
+const de = (r, estado, que) => (assert.equal(r[0], estado, r[1]), assert.match(r[1], que))
+de(await enviar(fotosEnvio[0], { codigo: 'otra cosa' }), 401, /❌ No enviada: el código no vale/)
+de(await enviar(fotosEnvio[0], { codigo: `fv_${'x'.repeat(43)}` }), 401, /el código no vale/)
+de(await enviar(Buffer.from('hola')), 415, /Convertir imagen/)
+de(await enviar(Buffer.alloc(0)), 400, /no ha llegado ninguna imagen/)
+de(await enviar(Buffer.concat([fotosEnvio[0], Buffer.alloc(4.2 * 1024 * 1024)])), 413, /pesa demasiado/)
+const formu = new FormData()
+formu.append('file', new Blob([fotosEnvio[0]], { type: 'image/jpeg' }), 'x.jpg')
+assert.equal((await fetch(URL_ATAJO, { method: 'POST', headers: { codigo, envio: '333' }, body: formu })).status, 200, 'también vale «Formulario»')
+const [rec] = await sql(`select id from capturas_recibidas`)
+// Con el código no se puede leer nada, y otro usuario no ve ni borra el buzón de Ana.
+assert.equal((await fetch(URL_ATAJO, { headers: { codigo } })).status, 405)
+for (const u of [`${APP}/api/recibidas`, `${APP}/api/recibidas/${rec.id}`]) assert.equal((await fetch(u, { headers: { codigo }, redirect: 'manual' })).status, 307)
+const ctxAtajoB = await navegador.newContext(movil)
+await ctxAtajoB.addCookies([cookieSesion(BETO)])
+assert.deepEqual(await (await ctxAtajoB.request.get(`${APP}/api/recibidas`)).json(), { envios: [] })
+assert.equal((await ctxAtajoB.request.get(`${APP}/api/recibidas/${rec.id}`)).status(), 404)
+await ctxAtajoB.request.delete(`${APP}/api/recibidas`, { data: { ids: [rec.id] } })
+assert.equal((await sql(`select count(*)::int n from capturas_recibidas`))[0].n, 1)
+await ctxAtajoB.close()
+await pag.goto(`${APP}/apuestas/nueva`)
+await pag.locator('[data-envio]').getByRole('button', { name: 'Descartar' }).click()
+await boton('Sí, descartar').click()
+await hasta(async () => (await sql(`select count(*)::int n from capturas_recibidas`))[0].n === 0, 'descartada')
+await pag.goto(`${APP}/ajustes/compartir`)
+await boton('Anular').click()
+await boton('Sí, anular').click()
+await pag.getByText('Código anulado').waitFor()
+de(await enviar(fotosEnvio[0]), 401, /el código no vale/)
+bien('Cada fallo dice qué hacer; el código solo sube; anulado, deja de valer; Beto no ve nada de Ana')
 
 paso('Seguridad y pantallas estrechas')
 const ctxB = await navegador.newContext(movil)

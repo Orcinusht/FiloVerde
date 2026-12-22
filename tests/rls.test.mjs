@@ -10,6 +10,7 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { PGlite } from '@electric-sql/pglite'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -1176,4 +1177,89 @@ test('"Hecha el": migración repetible; se guarda, se conserva si no se envía y
   await como(BETO, async (tx) => assert.equal((await tx.query(`update apuestas set hecha_el = now() where user_id = $1 returning id`, [ANA])).rows.length, 0))
   const { rows } = await db.query(`select has_function_privilege('anon', 'public.guardar_apuesta(uuid, jsonb, jsonb)', 'execute') as p, prosecdef from pg_proc where proname = 'guardar_apuesta'`)
   assert.deepEqual(rows[0], { p: false, prosecdef: false }, 'sigue corriendo con los permisos del usuario')
+})
+
+// ---------- Compartir desde el iPhone ----------
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60, 7)]).toString('base64')
+const huella = (c) => createHash('sha256').update(c).digest('hex')
+const enviar = (tx, codigo, { envio = 'e1', imagen = JPEG } = {}) => tx.query(`select public.recibir_captura($1, $2, $3) as n`, [codigo, envio, imagen])
+const conHint = (hint) => (e) => (assert.equal(e.hint, hint), true)
+// Cada intento fallido va en su transacción (un error la anula entera).
+const falla = (codigo, extra, hint) => como(null, async (tx) => assert.rejects(enviar(tx, codigo, extra), conHint(hint)))
+
+test('Atajo: con el código de Ana solo se puede dejar una imagen en el buzón de Ana', async () => {
+  await como(ANA, (tx) => tx.query(`insert into codigos_subida (huella, pista) values ($1, 'na-1')`, [huella('codigo-de-ana-1')]))
+  await como(null, async (tx) => {
+    assert.equal((await enviar(tx, 'codigo-de-ana-1')).rows[0].n, 1)
+    assert.equal((await enviar(tx, 'codigo-de-ana-1')).rows[0].n, 2, 'número dentro del envío')
+    assert.equal((await enviar(tx, 'codigo-de-ana-1', { envio: 'e2' })).rows[0].n, 1)
+  })
+  await como(ANA, async (tx) => {
+    const { rows } = await tx.query(`select envio, tipo, bytes, imagen from capturas_recibidas order by created_at`)
+    assert.deepEqual(rows.map((r) => [r.envio, r.tipo, r.bytes]), [['e1', 'image/jpeg', 64], ['e1', 'image/jpeg', 64], ['e2', 'image/jpeg', 64]])
+    assert.equal(Buffer.from(rows[0].imagen).toString('base64'), JPEG, 'la imagen llega intacta')
+    assert.ok((await tx.query(`select ultimo_uso from codigos_subida`)).rows[0].ultimo_uso)
+  })
+  // Beto no ve, no borra, no mete nada y no lee huellas (ni Ana la suya).
+  await como(BETO, async (tx) => {
+    assert.equal(await cuantas(tx, 'capturas_recibidas'), 0)
+    assert.equal((await tx.query(`select user_id from codigos_subida`)).rows.length, 0)
+    assert.equal((await tx.query(`delete from capturas_recibidas`)).affectedRows, 0)
+    assert.equal((await tx.query(`delete from codigos_subida`)).affectedRows, 0)
+  })
+  for (const [quien, sql] of [
+    [BETO, `insert into capturas_recibidas (user_id, envio, tipo, bytes, imagen) values ('${ANA}', 'x', 'image/jpeg', 3, '\\xffd8ff')`],
+    [BETO, `insert into codigos_subida (user_id, huella, pista) values ('${ANA}', '${huella('x')}', 'xxxx')`],
+    [BETO, `insert into codigos_subida (huella, pista) values ('${huella('codigo-de-ana-1')}', 'xxxx')`],
+    [ANA, `select huella from codigos_subida`],
+    [ANA, `update codigos_subida set pista = 'xxxx'`],
+    [ANA, `insert into capturas_recibidas (user_id, envio, tipo, bytes, imagen) values ('${ANA}', 'x', 'image/jpeg', 3, '\\xffd8ff')`],
+    [ANA, `select public.recibir_captura('codigo-de-ana-1', 'x', '${JPEG}')`],
+    [null, `select id from capturas_recibidas`],
+    [null, `select pista from codigos_subida`],
+    [null, `delete from capturas_recibidas`],
+  ])
+    await como(quien, async (tx) => assert.rejects(tx.query(sql), /permission denied|row-level security|duplicate|unic/i, sql))
+})
+
+test('Atajo: código falso, imagen que no lo es, demasiado grande, buzón lleno y caducadas', async () => {
+  await falla('inventado', {}, 'codigo')
+  await falla(null, {}, 'codigo')
+  await falla('codigo-de-ana-1', { envio: "a'; drop" }, 'envio')
+  await falla('codigo-de-ana-1', { imagen: Buffer.from('<html>').toString('base64') }, 'formato')
+  await falla('codigo-de-ana-1', { imagen: '%%%' }, 'formato')
+  await falla('codigo-de-ana-1', { imagen: null }, 'formato')
+  const grande = (n) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(n - 3, 1)]).toString('base64')
+  await falla('codigo-de-ana-1', { imagen: grande(4194305) }, 'tamano')
+  await falla('codigo-de-ana-1', { imagen: 'A'.repeat(5700004) }, 'tamano')
+  await como(null, async (tx) => {
+    assert.equal((await enviar(tx, 'codigo-de-ana-1', { imagen: grande(4194304) })).rows[0].n, 3, '4 MB justos entran')
+    for (let i = 0; i < 20; i++) await enviar(tx, 'codigo-de-ana-1', { envio: 'muchas' })
+  })
+  await falla('codigo-de-ana-1', {}, 'lleno')
+  // Pasadas 24 h se borran solas al llegar la siguiente (y dejan sitio).
+  await db.query(`update capturas_recibidas set created_at = now() - interval '25 hours'`)
+  await como(null, async (tx) => assert.equal((await enviar(tx, 'codigo-de-ana-1')).rows[0].n, 1))
+  assert.equal((await db.query(`select count(*)::int n from capturas_recibidas`)).rows[0].n, 1)
+})
+
+test('Atajo: uno por usuario; al cambiarlo o anularlo el anterior no vale; repetible y se va con la cuenta', async () => {
+  await como(ANA, async (tx) => assert.rejects(tx.query(`insert into codigos_subida (huella, pista) values ($1, 'otro')`, [huella('otro')]), /duplicate/))
+  await como(ANA, async (tx) => {
+    await tx.query(`delete from codigos_subida`)
+    await tx.query(`insert into codigos_subida (huella, pista) values ($1, 'na-2')`, [huella('codigo-de-ana-2')])
+  })
+  await falla('codigo-de-ana-1', {}, 'codigo')
+  await como(null, (tx) => enviar(tx, 'codigo-de-ana-2'))
+  const sql = readFileSync(join(ROOT, 'supabase/migrations/20261223000001_compartir_capturas.sql'), 'utf8')
+  await db.exec(sql)
+  await db.exec(sql)
+  assert.equal((await db.query(`select count(*)::int n from pg_policies where tablename in ('codigos_subida', 'capturas_recibidas')`)).rows[0].n, 5)
+  await como(null, (tx) => enviar(tx, 'codigo-de-ana-2'))
+  const DANI = '00000000-0000-0000-0000-0000000000d4'
+  await db.query(`insert into auth.users (id, email) values ($1, 'dani@test')`, [DANI])
+  await como(DANI, (tx) => tx.query(`insert into codigos_subida (huella, pista) values ($1, 'dani')`, [huella('dani')]))
+  await como(null, (tx) => enviar(tx, 'dani'))
+  await db.query(`delete from auth.users where id = $1`, [DANI])
+  assert.equal((await db.query(`select (select count(*) from codigos_subida where user_id = $1) + (select count(*) from capturas_recibidas where user_id = $1) as n`, [DANI])).rows[0].n, 0)
 })

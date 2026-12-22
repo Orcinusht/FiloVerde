@@ -184,6 +184,8 @@ async function rest(req, res, url, cuerpo) {
     const nombreTabla = partes[0]
     const relLocales = embebidos.map((e) => RELACIONES[`${nombreTabla}.${e.tabla}`]?.local).filter(Boolean)
     const cols = columnas.includes('*') ? '*' : [...new Set([...columnas, ...relLocales])].map(ident).join(', ')
+    // Sin return=representation no se leen las columnas (puede no haber permiso), como PostgREST.
+    const devolver = prefer.includes('return=representation') ? `returning ${cols}` : ''
     const valores = []
 
     if (req.method === 'GET' || req.method === 'HEAD') {
@@ -226,7 +228,7 @@ async function rest(req, res, url, cuerpo) {
           ? ` on conflict (${enConflicto.split(',').map(ident).join(', ')}) do update set ${ks.map((k) => `${ident(k)} = excluded.${ident(k)}`).join(', ')}`
           : ''
         const { rows } = await tx.query(
-          `insert into public.${tabla} (${ks.map(ident).join(', ')}) values (${ks.map((_, i) => `$${i + 1}`).join(', ')})${conflicto} returning ${cols}`,
+          `insert into public.${tabla} (${ks.map(ident).join(', ')}) values (${ks.map((_, i) => `$${i + 1}`).join(', ')})${conflicto} ${devolver}`,
           ks.map((k) => aParametro(fila[k])),
         )
         salida.push(...rows)
@@ -239,13 +241,13 @@ async function rest(req, res, url, cuerpo) {
       const ks = Object.keys(datos)
       const sets = ks.map((k) => `${ident(k)} = $${valores.push(aParametro(datos[k]))}`).join(', ')
       const where = condiciones(url.searchParams, valores)
-      const { rows } = await tx.query(`update public.${tabla} set ${sets} ${where} returning ${cols}`, valores)
+      const { rows } = await tx.query(`update public.${tabla} set ${sets} ${where} ${devolver}`, valores)
       return { cuerpo: prefer.includes('return=representation') ? rows : null }
     }
 
     if (req.method === 'DELETE') {
       const where = condiciones(url.searchParams, valores)
-      const { rows } = await tx.query(`delete from public.${tabla} ${where} returning ${cols}`, valores)
+      const { rows } = await tx.query(`delete from public.${tabla} ${where} ${devolver}`, valores)
       return { cuerpo: prefer.includes('return=representation') ? rows : null }
     }
     throw new Error(`método no soportado ${req.method}`)
@@ -264,6 +266,8 @@ async function rest(req, res, url, cuerpo) {
     }
     salida = salida[0]
   }
+  // bytea, como PostgREST: texto «\\x» + hexadecimal.
+  for (const f of Array.isArray(salida) ? salida : [salida]) for (const k in f ?? {}) if (f[k] instanceof Uint8Array) f[k] = `\\x${Buffer.from(f[k]).toString('hex')}`
   if (salida === null || req.method === 'HEAD') {
     res.writeHead(req.method === 'HEAD' ? 200 : 201, cabeceras)
     return res.end()
@@ -375,7 +379,7 @@ createServer(async (req, res) => {
     const codigo = e.code ?? 'XX000'
     const estado = codigo === '42501' ? 403 : codigo === '23505' ? 409 : 400
     res.writeHead(estado, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ code: codigo, message: e.message, details: null, hint: null, statusCode: String(estado) }))
+    res.end(JSON.stringify({ code: codigo, message: e.message, details: null, hint: e.hint ?? null, statusCode: String(estado) }))
   }
 }).listen(54321)
 

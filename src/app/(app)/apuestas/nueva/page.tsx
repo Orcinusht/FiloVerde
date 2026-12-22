@@ -46,6 +46,7 @@ async function Contenido({ searchParams }: { searchParams: PageProps<'/apuestas/
       estrategias={estrategias}
       catalogo={catalogo}
       pendientes={pendientes}
+      abrirRecibidas={sp.recibidas === '1'}
       casaInicial={casaPreseleccionada(casas, ultimaCasa)}
     />
   )

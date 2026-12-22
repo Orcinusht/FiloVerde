@@ -31,6 +31,12 @@ export default function Page() {
         </Suspense>
         <CopiaSeguridad />
         <section>
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted">Capturas desde fuera de la app</h2>
+          <Link href="/ajustes/compartir" className="flex h-12 items-center justify-between rounded-xl border border-border bg-surface px-4 text-sm font-medium">
+            Compartir desde el iPhone <span aria-hidden="true">→</span>
+          </Link>
+        </section>
+        <section>
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted">Catálogo</h2>
           <div className="space-y-2">
             {[

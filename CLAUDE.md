@@ -116,9 +116,10 @@ archivo o panel ponerlas).
    2026-12-22** (rama `claude/dazzling-davinci-1ztwd8`; instrucciones v9; migración `20261222000001` **aplicada**,
    comprobado en solo lectura): varias capturas de la misma apuesta en una lectura, capturas muy altas sin
    encoger, tope de 60 selecciones y "Hecha el" (también en el CSV). **Probada por el usuario en el móvil** (1
-   lectura unida real, sin errores, 0,0455 $). **Segunda parte, NO empezada**: compartir desde bet365, primero
-   Atajo de iPhone (código personal, revocable y que solo sirve para subir) y luego Android (Web Share Target).
-   Ver "Registro: apuestas largas".
+   lectura unida real, sin errores, 0,0455 $). **Segunda parte**: compartir desde fuera de la app.
+   **Atajo de iPhone: HECHO en la rama `claude/dazzling-davinci-1ztwd8`** (2026-12-22; migración
+   `20261223000001` **sin aplicar**), sin publicar y **sin probar en un iPhone real**. Después, Android (Web Share
+   Target), NO empezado. Ver "Registro: apuestas largas" y "Compartir desde el iPhone".
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
@@ -301,6 +302,8 @@ src/
     api/exportar/     GET apuestas/, selecciones/ y bankroll/ (copia de seguridad en CSV; responder.ts = común)
     api/informe/      POST (empieza un informe: lote de Anthropic) · [id]/ GET (estado; consulta el lote y
                       guarda si acabó) · [id]/borrar/ POST · comprobar-lotes/ (Ajustes: prueba mínima)
+    api/compartir/    POST SIN sesión: el Atajo del iPhone deja una imagen con su código personal
+    api/recibidas/    GET lista y DELETE del buzón del iPhone · [id]/ GET una imagen (con la sesión)
     api/futbol/       POST partidos/ (busca en API-Football las selecciones de la revisión) · recordar/
                       (tras guardar: equivalencias de equipos y ligas) · comprobar/ (Ajustes: /status)
     login/            pantalla de entrada (providers.ts = proveedores, actions.ts = login en servidor)
@@ -343,6 +346,7 @@ src/
                       (GET con 4 s y un reintento; cabeceras; configuración desde el entorno) ·
                       servicio.ts (caché → API, páginas, tope, errores al log) · consulta.ts (de las
                       selecciones a lo que ve el móvil, con "otro día")
+    compartir/        envios.ts (funciones puras: agrupar envíos, limpiar código y número, mensajes del Atajo)
     exportar/         csv.ts (formato: celdas, columnas, lectura en tandas) · leer.ts (consultas
                       con la sesión del usuario; sin claves, se prueba con un cliente falso)
     analisis/         calculos.ts (funciones puras: métricas, segmentos y aciertos con los ids de
@@ -388,6 +392,7 @@ tests/                prueba de seguridad RLS + lógica de apuestas (logica.test
                       + casa de la tanda (casa-tanda.test.ts) + API-Football (api-futbol.test.ts)
                       + selector de periodo y balance de la semana (periodo-semana.test.ts)
                       + informe con IA (informe.test.ts) + apuestas largas (unir-capturas.test.ts)
+                      + compartir desde el iPhone (compartir.test.ts)
 scripts/              iconos · simulador.mjs (Supabase + Claude + API-Football falsos) · probar-local.mjs (prueba completa) · probar-varias-capturas.mjs
 public/               sw.js e iconos
 ```
@@ -814,6 +819,31 @@ Reglas de cálculo sin cambios.
 - **Pruebas**: `tests/unir-capturas.test.ts`, "Hecha el" en `rls.test.mjs` y `exportar.test.ts`, y
   `npm run probar:varias` (navegador + simulador, ~1 min). La lectura real de varias imágenes por la IA solo se
   puede probar en la app desplegada.
+
+## Compartir desde el iPhone (Atajo, 2026-12-22)
+
+- **Recorrido**: Fotos → Compartir → Atajo → `POST /api/compartir` (una imagen por petición) → buzón
+  (`capturas_recibidas`) → aviso "Has recibido N capturas del iPhone" en Apuestas → "Nueva apuesta" con las
+  miniaturas, la casa y la casilla "Son la misma apuesta" → la lectura de siempre. La IA no lee (ni cobra) nada hasta
+  pulsar Leer. El aviso se consulta también al volver a la app (`visibilitychange`).
+- **Código personal** (`codigos_subida`): uno por usuario, 32 bytes al azar (`fv_…`), creado en Ajustes → "Compartir
+  desde el iPhone". Solo se enseña al crearlo; en la BD queda su huella SHA-256 (no se puede leer) y los 4 últimos
+  caracteres. Crear otro o "Anular" deja sin valor el anterior. **Solo sirve para dejar imágenes**.
+- **`/api/compartir` es pública** (en `RUTAS_PUBLICAS`): entra con el código en la cabecera `codigo` y llama, con el rol
+  `anon` y sin clave de administrador, a **`recibir_captura()`** (`security definer`; lo único que puede hacer `anon`):
+  comprueba código, tamaño (≤ 4 MB) y formato, y guarda. Cabecera `envio` = número al azar común a las compartidas
+  juntas (sin ella llegan sueltas). Responde una línea ("✅ Captura 1 enviada" / "❌ No enviada: …").
+- **Buzón**: las imágenes van en la BD (`bytea`), no en Storage, para no abrir el bucket a visitantes. Máx. 24 por
+  usuario y 24 horas (`recibir_captura` borra las caducadas de todos). Salen del buzón al leerse, descartarse o
+  guardarse a mano; "Ahora no" las deja. `/api/recibidas` (lista, imagen y borrar) va con la sesión.
+- **Límite de Vercel (~4,5 MB)**: el Atajo convierte a JPEG (80 %) sin redimensionar. Medido: 1179 × 13.704 px = 1,9-2,7
+  MB; lo más alto que la app puede leer (~17.000 px) ≈ 3,5 MB. La app la corta en trozos al abrirla. Si pesa más, el
+  aviso manda a subirla desde "+ Nueva".
+- **No se puede entregar el Atajo hecho** (Apple exige firmarlo en un dispositivo): instrucciones en
+  `/ajustes/compartir`. Los nombres de las acciones no están comprobados en un iPhone.
+- **Previews de Vercel**: suelen pedir iniciar sesión en Vercel y el Atajo no puede entrar: se prueba en producción.
+- **Pruebas**: `tests/compartir.test.ts`, `rls.test.mjs`, `comprobar_rls_en_vivo.sql` (5 más, 91 en total; probado
+  sobre PGlite) y `npm run probar:varias` (hace de iPhone, sin sesión).
 
 ## Registro: fecha del partido y partidos conocidos (mejoras del registro, tarea 1)
 
@@ -1640,3 +1670,7 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-22 | Sin cambios en `comprobar_rls_en_vivo.sql` | `hecha_el` es una columna más de `apuestas`: la cubren sus mismas reglas RLS |
 | 2026-12-22 | **Next.js 16.4.3 → 16.5.3** en `main`, más dependencias con avisos (`npm audit`: 0) | Avisos de seguridad de gravedad moderada; sin cambios en el código de la app ni migración; prueba completa en verde (215 comprobaciones). Para volver atrás: Vercel → Deployments → el anterior → Promote / Rollback |
 | 2026-12-22 | **Apuestas largas, primera parte, fusionada en `main`** | Probada por el usuario en el móvil; migración `20261222000001` aplicada; pruebas en verde junto con Next.js 16.5.3 |
+| 2026-12-22 | **Atajo de iPhone** en la rama `claude/dazzling-davinci-1ztwd8` (migración `20261223000001`) | Mandar capturas desde "Compartir" sin abrir la app |
+| 2026-12-22 | El Atajo entra con un código personal que solo permite enviar, mediante una función de la BD; sin clave de administrador | Si el código se filtra, nadie puede ver ni cambiar nada; se anula en un toque |
+| 2026-12-22 | Buzón en la base de datos con caducidad de 24 h y tope de 24, en vez de Storage | No hay que dar permisos de subida a visitantes; se limpia solo |
+| 2026-12-22 | Una petición por imagen y agrupadas por un número al azar del Atajo | No choca con el límite de Vercel; las compartidas juntas llegan juntas |

@@ -581,10 +581,44 @@ exception when others then
   insert into resultado values (84, 'B crea un informe a nombre de A', 'rechazado', 'rechazado', true);
 end $$;
 
+-- Compartir desde el iPhone
+insert into resultado
+  select 87, 'B ve el código del Atajo o las capturas recibidas de A', '0 filas', n || ' filas', n = 0
+  from (select (select count(*) from capturas_recibidas where user_id = (select a from params))
+             + (select count(*) from codigos_subida where user_id = (select a from params)) as n) x;
+do $$
+begin
+  perform huella from codigos_subida;
+  insert into resultado values (88, 'Alguien con sesión lee la huella de un código', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (88, 'Alguien con sesión lee la huella de un código', 'rechazado', 'rechazado', true);
+end $$;
+do $$
+begin
+  insert into capturas_recibidas (user_id, envio, tipo, bytes, imagen) values ((select a from params), 'hack', 'image/jpeg', 3, '\xffd8ff');
+  insert into resultado values (89, 'B deja una captura en el buzón de A sin su código', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (89, 'B deja una captura en el buzón de A sin su código', 'rechazado', 'rechazado', true);
+end $$;
+
 reset role;
 
 -- ---------- 3. Sin sesión (visitante anónimo) ----------
 set local role anon;
+do $$
+begin
+  perform count(*) from capturas_recibidas;
+  insert into resultado values (90, 'Un visitante sin sesión lee capturas recibidas', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (90, 'Un visitante sin sesión lee capturas recibidas', 'rechazado', 'rechazado', true);
+end $$;
+do $$
+begin
+  perform public.recibir_captura('prueba-rls-codigo-inventado', 'prueba-rls', '/9j/');
+  insert into resultado values (91, 'Un visitante envía una captura con un código inventado', 'rechazado', 'PERMITIDO', false);
+exception when others then
+  insert into resultado values (91, 'Un visitante envía una captura con un código inventado', 'rechazado', 'rechazado', true);
+end $$;
 do $$
 begin
   perform count(*) from apuestas;
