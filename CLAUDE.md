@@ -117,8 +117,8 @@ archivo o panel ponerlas).
    comprobado en solo lectura): varias capturas de la misma apuesta en una lectura, capturas muy altas sin
    encoger, tope de 60 selecciones y "Hecha el" (también en el CSV). **Probada por el usuario en el móvil** (1
    lectura unida real, sin errores, 0,0455 $). **Segunda parte**: compartir desde fuera de la app.
-   **Atajo de iPhone: HECHO en la rama `claude/dazzling-davinci-1ztwd8`** (2026-12-22; migración
-   `20261223000001` **sin aplicar**), sin publicar y **sin probar en un iPhone real**. Después, Android (Web Share
+   **Atajo de iPhone: fusionado en `main` el 2026-12-22** (migración `20261223000001` **aplicada**, comprobado en
+   solo lectura), **sin probar en un iPhone real**. Después, Android (Web Share
    Target), NO empezado. Ver "Registro: apuestas largas" y "Compartir desde el iPhone".
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
@@ -1674,3 +1674,4 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-22 | El Atajo entra con un código personal que solo permite enviar, mediante una función de la BD; sin clave de administrador | Si el código se filtra, nadie puede ver ni cambiar nada; se anula en un toque |
 | 2026-12-22 | Buzón en la base de datos con caducidad de 24 h y tope de 24, en vez de Storage | No hay que dar permisos de subida a visitantes; se limpia solo |
 | 2026-12-22 | Una petición por imagen y agrupadas por un número al azar del Atajo | No choca con el límite de Vercel; las compartidas juntas llegan juntas |
+| 2026-12-22 | **Atajo de iPhone fusionado en `main`**; la migración `20261223000001` la aplicó Claude con permiso expreso del usuario | Al pegarla el usuario no llegaba a FiloVerde. Las siguientes, como siempre: las pega el usuario |
