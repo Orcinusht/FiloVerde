@@ -32,7 +32,7 @@ const sel = (evento: string | null, mercado: string | null, pronostico: string |
 const parte = (n: number, selecciones: Sel[], extra: Partial<Parte> = {}): Parte => ({
   imagen: n, foto: n, casa: null, casa_distinta: false, tipo: null, fecha: null, importe: null, cuota_total: null, ganancia_potencial: null,
   estado: null, importe_cobrado: null, promo_tipo: null, promo_cuota_original: null, promo_aumento: null, promo_credito: null,
-  n_selecciones_indicadas: 0, dudosos: [], selecciones, ...extra,
+  n_selecciones_indicadas: 0, dudosos: [], partido: null, selecciones, ...extra,
 })
 const unir = (...p: Parte[]) => unirPartes(p, REF)
 const nombres = (r: ReturnType<typeof unir>) => r.apuesta.selecciones.map((s) => s.pronostico)
@@ -117,6 +117,65 @@ test('Crear apuesta: las capturas de abajo no enseñan el partido y se completa 
   const dos = unir(parte(1, [A, sel('Lens - Lille', 'Goles', 'Más de 1,5')]), parte(2, [sel(null, 'Goles', 'Más de 1,5')]))
   assert.equal(dos.apuesta.selecciones.length, 3)
   assert.deepEqual(dos.info.dudas, [[1, 2]])
+})
+
+// Caso real (2026-12-22): dos capturas de bet365 con el partido DEBAJO de las selecciones.
+const real = (partido: string | null) => {
+  const J = 'Jugador - '
+  const s = (m: string | null, p: string | null, estado: 'ganada' | 'perdida', extra: Partial<Sel> = {}) => sel(null, m, p, { estado, ...extra })
+  const diomande = s(`${J}Recibirá falta`, 'Yan Diomande - 4+ faltas recibidas', 'perdida', { sustituto: 'Denzel Dumfries' })
+  const auba = s(`${J}Remates a puerta`, 'Pierre-Emerick Aubameyang - 2+ remates a puerta', 'perdida', { sustituto: 'Yeremay Hernandez' })
+  return [
+    parte(1, [
+      s('Equipo visitante - 1ª mitad - Goles', 'Más de 1 goles en la 1ª mitad para el Real Madrid', 'perdida'),
+      s(`${J}Faltas concedidas`, 'Eduardo Camavinga - 3+ faltas cometidas', 'perdida', { sustituto: 'Bernardo Silva' }),
+      s(`${J}Faltas concedidas`, 'Adria Altimira - 3+ faltas cometidas', 'ganada'),
+      diomande, auba,
+      s(null, 'Vinicius Jr. - 2+ remates a puerta', 'perdida', { cortada: true }),
+    ], { tipo: 'mismo_partido', importe: 3.1, cuota_total: '801.00', estado: 'perdida' }),
+    parte(2, [
+      s(`${J}Faltas concedidas`, null, 'ganada', { cortada: true, deporte: null }),
+      diomande, auba,
+      s(`${J}Remates a puerta`, 'Arda Guler - 2+ remates a puerta', 'perdida', { sustituto: 'Vinicius Jr.' }),
+      s(`${J}Remates`, 'Yan Diomande - 4+ remates', 'perdida', { sustituto: 'Denzel Dumfries' }),
+    ], { tipo: 'mismo_partido', importe: 3.1, estado: 'perdida', partido }),
+  ]
+}
+
+test('Partido escrito debajo de las selecciones: vale para todas, y las cortadas no crean selecciones fantasma', () => {
+  for (const orden of [[0, 1], [1, 0]]) {
+    const p = real('Deportivo de A Coruña - Real Madrid')
+    const r = revisionUnida(orden.map((i, k) => ({ ...p[i], imagen: k + 1, foto: k + 1 })), undefined, REF)!
+    assert.equal(r.valores.selecciones.length, 7)
+    assert.ok(r.valores.selecciones.every((s) => s.evento === 'Deportivo de A Coruña - Real Madrid' && s.pronostico && s.mercado))
+    assert.ok(!r.valores.selecciones.some((s) => s.pronostico.startsWith('Vinicius')), 'el sustituto no es otra selección')
+    assert.equal(r.valores.tipo, 'mismo_partido')
+    assert.deepEqual([r.union!.dudas, r.union!.conflictos], [[], []])
+    assert.equal(r.dudosos['selecciones.0.evento'], undefined)
+  }
+})
+
+test('Sin partido en ninguna captura: vacío y avisado (también en una lectura guardada sin el campo)', () => {
+  const viejas = JSON.parse(JSON.stringify(real(null))).map((p: Record<string, unknown>) => { delete p.partido; return p })
+  const r = revisionUnida(partesGuardadas({ partes: viejas })!, undefined, REF)!
+  assert.equal(r.valores.selecciones.length, 7)
+  assert.equal(r.valores.selecciones[0].evento, '')
+  assert.equal(r.dudosos['selecciones.0.evento'], 'no_visible')
+})
+
+test('El partido suelto no se reparte en una combinada ni pisa otro partido', () => {
+  const comb = unir(parte(1, [A], { tipo: 'combinada' }), parte(2, [sel(null, 'Goles', 'Más de 1,5')], { partido: 'Lens - Lille' }))
+  assert.notEqual(comb.apuesta.selecciones[1].evento, 'Lens - Lille')
+  const dos = unir(parte(1, [sel(null, 'Goles', 'Más de 1,5')], { partido: 'Lens - Lille' }), parte(2, [sel(null, 'Córners', 'Más de 7,5')], { partido: 'Betis - Sevilla' }))
+  assert.deepEqual(dos.apuesta.selecciones.map((s) => s.evento), [null, null])
+})
+
+test('Una cortada que no encaja con la de su sitio se conserva', () => {
+  const [x, y] = [sel('X - Y', 'Goles', 'Más de 1,5'), sel('X - Y', 'Córners', 'Más de 7,5')]
+  const otra = sel('X - Y', 'Tarjetas', 'Más de 3,5', { cortada: true })
+  assert.equal(unir(parte(1, [x, otra]), parte(2, [x, y])).apuesta.selecciones.length, 3)
+  // Sin ninguna selección en común no se sabe dónde va: se conserva.
+  assert.equal(unir(parte(1, [x, sel('X - Y', 'Córners', null, { cortada: true })]), parte(2, [y])).apuesta.selecciones.length >= 2, true)
 })
 
 test('Varios partidos nunca acaban en «mismo partido» (borraría los demás partidos)', () => {

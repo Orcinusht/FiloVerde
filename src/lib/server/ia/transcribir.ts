@@ -54,6 +54,7 @@ Tipo de cada apuesta:
 - null si no está claro.
 
 Campos:
+- "evento": el partido ("Equipo A - Equipo B"). Búscalo en TODA la imagen antes de dejarlo vacío: según la casa va encima de las selecciones, DEBAJO de la última, en el pie o junto al marcador. En "mismo_partido" se escribe una sola vez y vale para todas las condiciones: ponlo en todas. Si no está escrito en ningún sitio, null y "no_visible"; un equipo o jugador suelto dentro de un pronóstico no es el partido, y no completes el rival de memoria.
 - Cuotas ("cuota_total" y "cuota" de cada selección): cópialas EXACTAMENTE como aparecen ("1.85", "1,85", "6/4", "+150", "EVS"). No las conviertas ni las calcules. Si una selección no tiene cuota propia, null.
 - Importes: número en unidades de la moneda (10,50 € → 10.5), sin símbolo.
 - "ganancia_potencial": el retorno total que muestra la captura (incluye lo apostado). Si solo aparece el beneficio neto, súmale el importe y márcalo como "deducido".
@@ -90,8 +91,10 @@ Campos dudosos ("dudosos" de cada apuesta), con "campo" y "motivo":
 // 8 = qué SÍ y qué NO es promoción ("goles de ventaja", "pago anticipado" y "sustituto" no lo son;
 //     "otra" solo con "promoción", "bono" u "oferta"); la cuota original solo si aparece tachada ·
 // 9 = varias imágenes: "son la misma apuesta" (una entrada por imagen; las une el código) y capturas
-//     muy altas cortadas en trozos; fecha de la apuesta copiada como texto; nº de selecciones indicado.
-export const VERSION_INSTRUCCIONES = 9
+//     muy altas cortadas en trozos; fecha de la apuesta copiada como texto; nº de selecciones indicado ·
+// 10 = el partido se busca en toda la imagen (bet365 lo escribe a veces debajo de las selecciones) y,
+//     con varias imágenes, va en un campo propio ("partido").
+export const VERSION_INSTRUCCIONES = 10
 
 // Se añade a las instrucciones SOLO cuando el usuario marca "Son la misma apuesta".
 const REGLAS_MISMA_APUESTA = `MODO «MISMA APUESTA»: esta vez recibes VARIAS imágenes numeradas y el usuario dice que todas son trozos de UNA sola apuesta larga, vista con desplazamiento. Se solapan: una misma selección puede salir en dos imágenes.
@@ -102,7 +105,9 @@ Estas reglas sustituyen a «Recibes UNA imagen» y a «Cuántas apuestas»; toda
 - Los datos de la apuesta (casa, tipo, fecha, importe, cuota total, ganancia, estado, cobrado, promoción, número de selecciones) van solo en la entrada de la imagen donde se ven; en las demás, null (0 en el número de selecciones). Si dos imágenes enseñan valores distintos, escribe en cada una el suyo: no los corrijas ni los iguales.
 - "tipo": solo si la imagen lo deja claro (texto «Combinada», «Crear apuesta»…, o una única cuota para varias condiciones del mismo partido). Que en una imagen se vea una sola selección no la hace «simple»: en ese caso, null.
 - "cortada" en cada selección: true si el borde de la imagen la corta y no se lee entera (escribe lo que se lee y deja null lo demás); si se lee entera, false.
-- Si en una imagen no se ve el partido de una selección (porque está escrito más arriba, en otra imagen), "evento": null. No lo completes con lo que ves en otra imagen.
+- "partido" de cada imagen: si la apuesta es de UN solo partido («Crear apuesta» y similares) y su nombre está escrito en cualquier parte de ESA imagen (arriba, debajo de la última selección, en el pie o junto al marcador, aunque esté lejos de las selecciones), cópialo entero ("Equipo A - Equipo B"). Mira la imagen de arriba abajo antes de poner null. Si la apuesta es de varios partidos, null.
+- "evento" de cada selección: el partido que le corresponde según ESA imagen; si en ella no se ve, null. No lo completes con lo que ves en otra imagen.
+- Una selección cortada por el borde de abajo puede dejar ver solo el nombre del SUSTITUTO (el jugador tachado queda fuera de la imagen, o al revés): escríbela igual con "cortada": true.
 - "dudosos" de cada entrada: solo campos de ESA imagen que se ven borrosos o que has deducido. No marques lo que simplemente no sale en esa imagen.`
 
 export type ImagenIA = { bytes: Buffer; tipo: 'image/jpeg' | 'image/png' | 'image/webp' }

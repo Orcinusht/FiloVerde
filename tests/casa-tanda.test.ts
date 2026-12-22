@@ -115,7 +115,7 @@ test('al retomar: la casa elegida se recupera de la lectura guardada (solo si es
 
 test('instrucciones de la IA: versión 9 (desde la 7, con la casa indicada como dato)', () => {
   const fuente = readFileSync(new URL('../src/lib/server/ia/transcribir.ts', import.meta.url), 'utf8')
-  assert.match(fuente, /export const VERSION_INSTRUCCIONES = 9\b/)
+  assert.match(fuente, /export const VERSION_INSTRUCCIONES = 10\b/)
   assert.match(fuente, /<casa_indicada>/)
   assert.match(fuente, /"casa_distinta": true SOLO si la captura muestra con claridad/)
 })

@@ -238,6 +238,8 @@ export function apuestaARevision(p: ApuestaIA, catalogo?: Catalogo, referencia: 
 
   valores.selecciones = sels.length
     ? sels.map((s, i) => {
+        // Sin partido, que se vea que falta (la IA a veces lo deja vacío sin decirlo).
+        if (!recortar(s.evento)) marcar(`selecciones.${i}.evento`, 'no_visible')
         const cuota = cuotaADecimal(s.cuota)
         if (s.cuota && cuota === undefined) marcar(`selecciones.${i}.cuota`, 'borroso')
         // Fecha y hora del evento: la IA copia el texto y el código lo traduce (nunca la IA).

@@ -39,6 +39,10 @@ export const esquemaSeleccionParte = esquemaSeleccionIA.extend({
 })
 export const esquemaParteIA = esquemaApuestaIA.omit({ incompleta: true, selecciones: true }).extend({
   imagen: z.number().int().describe('Número de la imagen (1, 2, 3…) a la que corresponde esta entrada'),
+  partido: z
+    .string()
+    .nullable()
+    .describe('Apuesta de UN solo partido: su nombre ("Equipo A - Equipo B") si está escrito en CUALQUIER parte de esta imagen (arriba, debajo de las selecciones, en el pie o junto al marcador); null si no está o si hay varios partidos'),
   selecciones: z.array(esquemaSeleccionParte).describe('Las selecciones que se ven en ESTA imagen, de arriba abajo'),
 })
 export const esquemaPartesIA = z.object({
@@ -50,7 +54,10 @@ export type PartesIA = z.infer<typeof esquemaPartesIA>
 
 type SeleccionParte = z.infer<typeof esquemaSeleccionParte>
 // `foto` = captura del usuario (varios trozos de una captura alta son la misma foto).
-export const esquemaParte = esquemaParteIA.extend({ foto: z.number().int().min(1) })
+export const esquemaParte = esquemaParteIA.extend({
+  foto: z.number().int().min(1),
+  partido: z.string().nullable().default(null), // las lecturas guardadas antes de la v10 no lo traen
+})
 export type Parte = z.infer<typeof esquemaParte>
 
 // Empareja cada entrada de la IA con su foto. fotos[i] = foto de la imagen i+1.
@@ -100,6 +107,44 @@ function dudosa(a: Claves, b: Claves): boolean {
   return !a[c] || !b[c] || parecido(a[c], b[c])
 }
 
+// La selección que corta el borde de una imagen suele salir entera en otra. Se reconoce por el SITIO:
+// si su vecina también está en la otra imagen, es la que va justo antes (o después) de ella. Así se
+// reconoce aunque solo se lea el mercado, o solo el nombre del sustituto. Devuelve las que sobran.
+function cortadasQueYaEstan(partes: Parte[]): Set<SeleccionParte> {
+  const sobran = new Set<SeleccionParte>()
+  partes.forEach((p) => {
+    p.selecciones.forEach((x, i) => {
+      if (!x.cortada) return
+      // Cortada por arriba: la vecina es la siguiente. Por abajo: la anterior.
+      const lados = [...(i === 0 ? [1] : []), ...(i === p.selecciones.length - 1 ? [-1] : [])]
+      const esta = lados.some((d) => {
+        const vecina = p.selecciones[i + d]
+        if (!vecina || vecina.cortada) return false
+        return partes.some((q) => {
+          if (q === p) return false
+          const j = q.selecciones.findIndex((s) => iguales(claves(s), claves(vecina)))
+          const entera = j < 0 ? undefined : q.selecciones[j - d]
+          return !!entera && !entera.cortada && esTrozoDe(x, entera)
+        })
+      })
+      if (esta) sobran.add(x)
+    })
+  })
+  return sobran
+}
+
+// Nada de lo que se lee en la cortada contradice a la entera.
+function esTrozoDe(x: SeleccionParte, entera: SeleccionParte): boolean {
+  const [a, b] = [claves(x), claves(entera)]
+  if (!b.pronostico || (a.evento && b.evento && a.evento !== b.evento)) return false
+  if (a.mercado && b.mercado && !b.mercado.includes(a.mercado) && !a.mercado.includes(b.mercado)) return false
+  if (x.estado && entera.estado && x.estado !== entera.estado) return false
+  if (b.pronostico.startsWith(a.pronostico)) return true // también si no se lee nada
+  // "Vinicius - 2+ remates" es "Arda Guler - 2+ remates" con Vinicius de sustituto.
+  const deEntera = [...palabras(b.pronostico), ...palabras(txt(entera.sustituto))]
+  return palabras(a.pronostico).every((t) => deEntera.includes(t))
+}
+
 // ---------- unir ----------
 
 type Aparicion = { imagen: number; foto: number; sel: SeleccionParte; marcas: Record<string, MotivoRevision> }
@@ -125,6 +170,7 @@ export function unirPartes(entrada: Parte[], referencia: Date = new Date()): Res
   const fotos = [...new Set(entrada.map((p) => p.foto))].sort((a, b) => a - b)
   const partes = rellenarEvento(entrada)
   const marcas = partes.map(marcasDe)
+  const sobran = cortadasQueYaEstan(partes)
 
   // 1. Selecciones, en tres pasadas por imagen: idénticas, cortadas que encajan y dudosas.
   const lista: Unida[] = []
@@ -132,7 +178,7 @@ export function unirPartes(entrada: Parte[], referencia: Date = new Date()): Res
   partes.forEach((p, ip) => {
     const nuevas = p.selecciones
       .map((sel, i) => ({ sel, c: claves(sel), marcas: marcas[ip].sel[i], lista: null as Unida | null }))
-      .filter((x) => x.c.evento || x.c.mercado || x.c.pronostico)
+      .filter((x) => !sobran.has(x.sel) && (x.c.evento || x.c.mercado || x.c.pronostico))
     // Nunca se une con algo que ya salió en ESTA imagen (son selecciones distintas de verdad).
     const libre = (u: Unida) => !u.apariciones.some((a) => a.imagen === p.imagen)
     const unir = (u: Unida, x: (typeof nuevas)[number]) => {
@@ -336,11 +382,16 @@ function opciones<T extends { foto: number }>(lista: T[], clave: (x: T) => strin
   return [...m].map(([valor, fotos]) => ({ valor, texto: texto(valor), fotos }))
 }
 
-// En «Crear apuesta» el partido se escribe una vez, arriba: las capturas de más abajo no lo enseñan.
+// En «Crear apuesta» el partido se escribe una vez (arriba o debajo de las selecciones): solo sale en
+// alguna de las capturas, suelto ("partido") o en una selección.
 // Si en TODAS las capturas solo se ve un partido, es el de las selecciones sin partido.
 function rellenarEvento(partes: Parte[]): Parte[] {
   const eventos = new Map<string, string>()
   for (const p of partes) for (const s of p.selecciones) if (clavePartido(s.evento)) eventos.set(clavePartido(s.evento), (s.evento ?? '').trim())
+  // El suelto no cuenta en una combinada (sería el de una de sus selecciones, no el de todas).
+  if (!partes.some((p) => p.tipo === 'combinada' || p.tipo === 'sistema')) {
+    for (const p of partes) if (clavePartido(p.partido) && !eventos.has(clavePartido(p.partido))) eventos.set(clavePartido(p.partido), (p.partido ?? '').trim())
+  }
   if (eventos.size !== 1) return partes
   const unico = [...eventos.values()][0]
   return partes.map((p) => ({ ...p, selecciones: p.selecciones.map((s) => (clavePartido(s.evento) ? s : { ...s, evento: unico })) }))

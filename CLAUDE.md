@@ -498,7 +498,7 @@ captura que se descartaron). Bucket privado de Storage: `capturas`, con rutas
   al editar; lo que mande el navegador se ignora.
 - `transcripciones.version_instrucciones`: versión de las instrucciones de la IA (vacía = 1, sin
   catálogo; 2 = con catálogo; 3 = ignora señales de directo; 4 = lee promociones; 5 = sustitutos y
-  caché; 6 = apuestas cortadas y fecha del evento como texto; 7 = casa de la tanda; 8 = qué no es promoción; 9 = varias capturas de la misma apuesta, nº de selecciones y fecha de la apuesta como texto). Ajustes compara el coste medio por versión. **Lecturas** = filas `ok` y `no_es_apuesta`;
+  caché; 6 = apuestas cortadas y fecha del evento como texto; 7 = casa de la tanda; 8 = qué no es promoción; 9 = varias capturas de la misma apuesta, nº de selecciones y fecha de la apuesta como texto; 10 = el partido se busca en toda la imagen). Ajustes compara el coste medio por versión. **Lecturas** = filas `ok` y `no_es_apuesta`;
   las `error` (fallos que Anthropic sí cobra: rechazo, respuesta cortada, datos rotos) no cuentan
   como lectura ni entran en el coste medio: se muestran aparte ("Intentos fallidos cobrados"). Los
   intentos saturados o con límite no se cobran y no crean fila.
@@ -790,6 +790,11 @@ Reglas de cálculo sin cambios.
 - **La IA no une**: devuelve una entrada por imagen y une el código (`lib/apuestas/unir-capturas.ts`, funciones
   puras). Repetida = mismo evento + mercado + pronóstico (sin mayúsculas, tildes ni espacios) en capturas
   distintas. En la duda se dejan las dos, marcadas ("posible repetida") con "Es la misma: quitar" / "Son distintas".
+- **El partido (v10)**: bet365 lo escribe a veces DEBAJO de las selecciones, así que solo sale en una captura y lejos de
+  ellas. La IA lo da suelto por imagen (`partido`) y el código lo pone en todas las selecciones si es el único partido y
+  no es una combinada ni un sistema. Si no aparece, «Evento» sale vacío y en ámbar (en cualquier lectura).
+- **Selecciones cortadas por el borde**: se reconocen por el sitio (si su vecina también está en otra captura, es la que
+  va a su lado) aunque solo se lea el mercado o el nombre del sustituto; si algo no encaja, se conservan.
 - **Datos que no coinciden** (importe, cuota total, ganancia, hecha el, estado, tipo, casa; cuota y estado de una
   selección): campo vacío y tarjeta con los valores y su captura (`panel-union.tsx`). **Guardar no deja seguir hasta
   elegir** (o escribirlo a mano). Nunca se elige solo.
@@ -1675,3 +1680,4 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-22 | Buzón en la base de datos con caducidad de 24 h y tope de 24, en vez de Storage | No hay que dar permisos de subida a visitantes; se limpia solo |
 | 2026-12-22 | Una petición por imagen y agrupadas por un número al azar del Atajo | No choca con el límite de Vercel; las compartidas juntas llegan juntas |
 | 2026-12-22 | **Atajo de iPhone fusionado en `main`**; la migración `20261223000001` la aplicó Claude con permiso expreso del usuario | Al pegarla el usuario no llegaba a FiloVerde. Las siguientes, como siempre: las pega el usuario |
+| 2026-12-22 | **IA v10: el partido se busca en toda la imagen y va en un campo propio al unir capturas**; las selecciones cortadas se reconocen por su sitio | Fallo del usuario: en una apuesta unida (Deportivo - Real Madrid) el partido, escrito debajo de las selecciones, no se cogía y salía una selección fantasma |

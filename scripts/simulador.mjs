@@ -621,7 +621,7 @@ for (const r of Object.values(RESPUESTAS)) {
 const larga = (evento, pronostico, cuota, extra = {}) => ({ evento, liga: 'LaLiga', deporte: 'Fútbol', mercado: '1X2', pronostico, cuota, estado: null, evento_fecha_texto: '12/12/2026 21:00', sustituto: null, cortada: false, ...extra })
 const parte = (imagen, selecciones, extra = {}) => ({
   imagen, casa: null, casa_distinta: false, tipo: null, fecha: null, importe: null, cuota_total: null, ganancia_potencial: null, estado: null, importe_cobrado: null,
-  promo_tipo: null, promo_cuota_original: null, promo_aumento: null, promo_credito: null, n_selecciones_indicadas: 0, dudosos: [], selecciones, ...extra,
+  promo_tipo: null, promo_cuota_original: null, promo_aumento: null, promo_credito: null, n_selecciones_indicadas: 0, dudosos: [], partido: null, selecciones, ...extra,
 })
 const partes = (...imagenes) => ({ hay_apuestas: true, motivo: null, imagenes })
 const L = [
@@ -642,6 +642,14 @@ RESPUESTAS.larga_60 = partes(
     parte(k + 1, Array.from({ length: k === 7 ? 11 : 8 }, (_, i) => k * 7 + i).map((n) => larga(`Local ${n + 1} - Visita ${n + 1}`, `Local ${n + 1}`, '1.10')), k === 0 ? { ...cabecera, importe: 1, cuota_total: '304.48', ganancia_potencial: 304.48, n_selecciones_indicadas: 60 } : {}),
   ),
 )
+// bet365: el partido está DEBAJO de las selecciones y dos selecciones salen cortadas por el borde.
+const cond = (mercado, pronostico, extra = {}) => larga(null, pronostico, null, { mercado, evento_fecha_texto: null, estado: 'perdida', ...extra })
+const COND = [cond('Goles', 'Más de 1,5'), cond('Faltas', 'Adria Altimira - 3+ faltas'), cond('Remates', 'Yan Diomande - 4+ remates'), cond('Remates a puerta', 'Arda Guler - 2+ remates a puerta', { sustituto: 'Vinicius Jr.' }), cond('Tarjetas', 'Más de 3,5')]
+const crear = { tipo: 'mismo_partido', importe: 3.1, estado: 'perdida' }
+const cond1 = parte(1, [COND[0], COND[1], COND[2], { ...COND[3], mercado: null, pronostico: 'Vinicius Jr. - 2+ remates a puerta', sustituto: null, cortada: true }], { ...crear, cuota_total: '801.00' })
+const cond2 = [{ ...COND[1], pronostico: null, cortada: true }, COND[2], COND[3], COND[4]]
+RESPUESTAS.larga_partido = partes(cond1, parte(2, cond2, { ...crear, partido: 'Deportivo de A Coruña - Real Madrid' }))
+RESPUESTAS.larga_sin_partido = partes(cond1, parte(2, cond2, crear))
 // Sin marcar la casilla: dos lecturas normales que comparten selección (la app solo lo sugiere).
 RESPUESTAS.trozo_a = con(apuesta({ casa: null, tipo: 'combinada', importe: 7, cuota_total: '4.00', ganancia_potencial: 28, incompleta: false, casa_distinta: false, n_selecciones_indicadas: 0, selecciones: [L[0], L[1]].map(sinCortada) }))
 RESPUESTAS.trozo_b = con(apuesta({ casa: null, tipo: 'combinada', importe: null, cuota_total: null, ganancia_potencial: null, incompleta: false, casa_distinta: false, n_selecciones_indicadas: 0, selecciones: [L[1], L[2]].map(sinCortada) }))
