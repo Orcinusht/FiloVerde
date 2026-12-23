@@ -50,7 +50,9 @@ export default function Page({ searchParams }: PageProps<'/analisis/detalle'>) {
 
 // "← Análisis", o "← Gráficas" si el detalle se abrió desde allí.
 async function VolverAAnalisis({ searchParams }: { searchParams: Busqueda }) {
-  const v = vueltaDetalle(await searchParams)
+  const sp = await searchParams
+  await connection() // calcula periodos con la fecha de hoy: nunca se prerenderiza
+  const v = vueltaDetalle(sp)
   return <Volver href={v.href} texto={v.texto} />
 }
 

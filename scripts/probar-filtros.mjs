@@ -35,12 +35,14 @@ const env = {
 }
 
 const procesos = []
+let registro = '' // lo que escribe el servidor (para comprobar que no hay errores)
 function arrancar(cmd, args, listo) {
   return new Promise((ok, mal) => {
     const p = spawn(cmd, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     procesos.push(p)
     const ver = (d) => {
       const t = d.toString()
+      registro += t
       if (process.env.VERBOSE || /⨯|\[ia:|\[capturas|\[apuestas|\[exportar|\[informe/i.test(t)) process.stdout.write(`   │ ${t}`)
       if (listo.test(t)) ok(p)
     }
@@ -343,6 +345,11 @@ await pag.goto(`${APP}/analisis/informe?id=00000000-0000-4000-8000-000000000001`
 assert.equal(pag.url(), `${APP}/ia?id=00000000-0000-4000-8000-000000000001`, 'enlace antiguo')
 await pag.goto(`${APP}/graficas`)
 assert.equal(await pag.getByLabel('Segmento', { exact: true }).locator('option').count(), 9, 'Gráficas sigue con sus 9')
+await pag.locator('main [data-lista="series"]:visible > li a').first().click()
+await pag.locator('[data-detalle="lista"]:visible').waitFor()
+await pag.reload()
+await pag.getByRole('link', { name: '← Gráficas' }).click()
+await pag.waitForURL(/\/graficas/)
 bien('Tarjeta fina, botón para volver, pestaña IA y enlace antiguo del informe')
 
 paso('Beto no ve nada de Ana, ni con una dirección suya')
@@ -373,6 +380,7 @@ await Promise.all([320, 430].flatMap((w) => ['light', 'dark'].map((t) => [w, t])
 }))
 bien('Sin desplazamiento horizontal')
 assert.deepEqual(errores, [], 'sin errores en el navegador')
+assert.ok(!/⨯|unstable value/.test(registro), 'sin errores en el servidor')
 await navegador.close()
 console.log('\n🎉 Todo OK. Capturas de pantalla en .prueba-filtros/\n')
 cerrar()
