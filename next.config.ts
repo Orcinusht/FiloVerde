@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: '/', destination: '/apuestas', permanent: false },
+      // El informe con IA pasó a su propia pestaña (2026-12-23): los enlaces antiguos siguen valiendo.
+      { source: '/analisis/informe', destination: '/ia', permanent: false },
       // (Hasta el 2026-11-06, /graficas redirigía a /analisis; ahora es la pestaña Gráficas.)
     ]
   },

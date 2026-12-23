@@ -9,7 +9,7 @@ import { ESTADOS_RESUELTOS, enJuego, type ApuestaAnalisis, type Rango, type Sele
 
 const COLS =
   'id, fecha, created_at, tipo, estado, importe, divisa, cuota_total, resultado_economico, casa_id, estrategia_id, ' +
-  'deporte, en_directo, viendo_partido, precipitada, promo_tipo'
+  'deporte, en_directo, viendo_partido, precipitada, promo_tipo, promo_aumento'
 
 type Fila = Omit<ApuestaAnalisis, 'casa' | 'estrategia' | 'selecciones'> & { casa_id: string | null; estrategia_id: string | null }
 
@@ -72,7 +72,7 @@ export async function leerApuestasAnalisis(
     const sel = await leerTodo<SeleccionAnalisis & { apuesta_id: string }>(async (desde, hasta) => {
       const { data, error } = await supabase
         .from('selecciones')
-        .select('apuesta_id, deporte, liga, mercado, estado, evento, orden')
+        .select('apuesta_id, deporte, liga, mercado, pronostico, estado, evento, orden')
         .eq('user_id', userId)
         .in('apuesta_id', ids)
         .order('id')
@@ -92,6 +92,7 @@ export async function leerApuestasAnalisis(
     importe: Number(a.importe),
     resultado_economico: a.resultado_economico == null ? null : Number(a.resultado_economico),
     cuota_total: a.cuota_total == null ? null : Number(a.cuota_total),
+    promo_aumento: a.promo_aumento == null ? null : Number(a.promo_aumento),
     casa: casa_id ? (casas.get(casa_id) ?? null) : null,
     casa_id,
     estrategia: estrategia_id ? (estrategias.get(estrategia_id) ?? null) : null,

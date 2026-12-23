@@ -15,14 +15,15 @@ import {
 } from './calculos.ts'
 import { rutaVueltaSegura } from '../navegador/volver-a-lista.ts'
 import { periodoParaGraficas } from './periodo.ts'
+import { PARAMS_FILTRO, esDesglose, type DesglosePor } from './filtros.ts'
 
 type Params = Record<string, string | string[] | undefined> | URLSearchParams
 
 // Parámetros de la pantalla Análisis que se conservan al ir y volver del detalle.
 // "ref" es el primer día de un periodo navegable (Día, Semana, Mes, Año) y "bsem" la semana del
 // balance diario (0 esta, -1 la anterior…). "casa" y "volver" solo llegan cuando el detalle se abre
-// desde Gráficas.
-export const PARAMS_ANALISIS = ['periodo', 'desde', 'hasta', 'ref', 'seg', 'orden', 'ac', 'tipo', 'bsem', 'casa', 'volver'] as const
+// desde Gráficas. "acab" = 1 si el desplegable de aciertos está abierto; los "f…" son los filtros.
+export const PARAMS_ANALISIS = ['periodo', 'desde', 'hasta', 'ref', 'seg', 'orden', 'ac', 'tipo', 'bsem', 'casa', 'volver', 'acab', ...PARAMS_FILTRO] as const
 
 function valor(p: Params, k: string): string {
   if (p instanceof URLSearchParams) return p.get(k) ?? ''
@@ -89,6 +90,21 @@ export function enlaceDetalleAcierto(p: Params, por: AgrupacionAcierto, clave: s
   return `/analisis/detalle?${consulta(p, { vista: 'aciertos', ac: por, clave, color: color === 'todas' ? '' : color })}`
 }
 
+// Un cruce: una fila del desglose de la fila abierta. `base` es la dirección de esa fila; "cv" dice
+// si la cifra es de dinero (apuestas) o de selecciones.
+export type Cruce = { des: DesglosePor; clave: string; cv: 'dinero' | 'sel' }
+export function enlaceCruce(base: string, c: Cruce): string {
+  const q = new URLSearchParams({ des: c.des, cruce: c.clave, cv: c.cv })
+  return `${base}&${q.toString()}`
+}
+export function leerDesglose(p: Params): { des: DesglosePor | null; cruce: Cruce | null } {
+  const des = valor(p, 'des')
+  if (!esDesglose(des)) return { des: null, cruce: null }
+  const clave = valor(p, 'cruce')
+  if (!clave || clave.length > 300) return { des, cruce: null }
+  return { des, cruce: { des, clave, cv: valor(p, 'cv') === 'sel' ? 'sel' : 'dinero' } }
+}
+
 // Lee la petición del detalle. Valores fuera de lo previsto → null (la página dice "no existe").
 export function leerPeticionDetalle(p: Params): PeticionDetalle | null {
   const clave = valor(p, 'clave')
@@ -106,7 +122,13 @@ export function leerPeticionDetalle(p: Params): PeticionDetalle | null {
 
 // A dónde vuelve el detalle: a Gráficas si se abrió desde allí (con ?volver= seguro y el periodo
 // que tenga AHORA el detalle, por si se cambió) o, si no, a Análisis.
+// Desde un cruce se vuelve primero a la fila que se estaba desglosando.
 export function vueltaDetalle(p: Params): { href: string; texto: string } {
+  if (leerDesglose(p).cruce) {
+    const q = p instanceof URLSearchParams ? new URLSearchParams(p) : new URLSearchParams(Object.keys(p).flatMap((k) => (valor(p, k) ? [[k, valor(p, k)]] : [])))
+    for (const k of ['cruce', 'cv', 'pagina']) q.delete(k)
+    return { href: `/analisis/detalle?${q.toString()}`, texto: '← Desglose' }
+  }
   const v = rutaVueltaSegura(valor(p, 'volver'), '')
   if (v === '/graficas' || v.startsWith('/graficas?')) {
     const q = new URLSearchParams(v.split('?')[1] ?? '')

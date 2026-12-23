@@ -19,7 +19,7 @@ export function GenerarInforme({ deshabilitado, motivo }: { deshabilitado: boole
       .then((x) => x.json())
       .catch(() => ({ ok: false, error: 'No se ha podido conectar. Revisa la conexión.' }))
     if (r.ok) {
-      router.replace(`/analisis/informe?id=${r.id}`)
+      router.replace(`/ia?id=${r.id}`)
       router.refresh()
     } else {
       setError(r.error ?? 'No se ha podido empezar el informe.')
@@ -102,7 +102,7 @@ export function BorrarInforme({ id }: { id: string }) {
       .catch(() => ({ ok: false, error: 'No se ha podido conectar.' }))
     setOcupado(false)
     if (!r.ok) return setError(r.error ?? 'No se ha podido borrar.')
-    router.replace('/analisis/informe')
+    router.replace('/ia')
     router.refresh()
   }
   return (

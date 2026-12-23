@@ -5,6 +5,7 @@
 import { normalizar } from '../apuestas/catalogo.ts'
 import { NOMBRE_TIPO, type TipoApuesta } from '../apuestas/estados.ts'
 import { isoALocal, localAIso } from '../apuestas/fechas.ts'
+import { familiaDe } from '../informe/familias.ts'
 
 // Por debajo de este número, una fila lleva la etiqueta "Muestra pequeña". ÚNICO sitio donde se define.
 export const MUESTRA_MINIMA = 10
@@ -18,6 +19,7 @@ export type SeleccionAnalisis = {
   liga: string | null
   mercado: string | null
   estado: string
+  pronostico?: string | null // solo para la familia de mercado
   evento?: string | null // solo para la tarjeta del detalle
   orden?: number
 }
@@ -40,6 +42,7 @@ export type ApuestaAnalisis = {
   viendo_partido: boolean
   precipitada: boolean
   promo_tipo: string | null
+  promo_aumento?: number | null // céntimos; vacío = no se sabe
   selecciones: SeleccionAnalisis[]
 }
 
@@ -173,8 +176,9 @@ export const SEGMENTOS = {
   directo: 'Directo',
   precipitada: 'Precipitada',
 } as const
-// Agrupaciones que solo se usan en Evolución (y en su detalle), no en el selector "Por segmento".
-export const SEGMENTOS_TODOS = { ...SEGMENTOS, mes: 'Mes', dia: 'Día de la semana' } as const
+// Agrupaciones fuera del selector "Por segmento" (y de Gráficas): por mes y día, "Por promoción" y la
+// familia de mercado (filtros y desglose del detalle).
+export const SEGMENTOS_TODOS = { ...SEGMENTOS, mes: 'Mes', dia: 'Día de la semana', promo: 'Promoción', familia: 'Familia de mercado' } as const
 export type Segmento = keyof typeof SEGMENTOS_TODOS
 export const esSegmento = (v: unknown): v is Segmento => typeof v === 'string' && v in SEGMENTOS_TODOS
 export const esSegmentoSelector = (v: unknown): v is keyof typeof SEGMENTOS => typeof v === 'string' && v in SEGMENTOS
@@ -189,6 +193,16 @@ export function enMadrid(iso: string): { dia: string; mes: string; diaSemana: nu
 export const NOMBRE_DIA = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 export const nombreMes = (mes: string) => `${MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)}`
+
+// Promociones en su orden fijo. Las de crédito van aparte (su importe no es dinero propio).
+export const NOMBRE_PROMO: Record<string, string> = {
+  superaumento: 'Superaumento',
+  aumento: 'Aumento de ganancias',
+  asegurada: 'Asegurada',
+  otra: 'Otra promoción',
+  '': 'Sin promoción',
+  credito: 'Con crédito',
+}
 
 export const RANGOS_CUOTA = ['Hasta 1,50', '1,51 – 2,00', '2,01 – 3,00', 'Más de 3,00'] as const
 
@@ -238,6 +252,10 @@ export function claveSegmento(a: ApuestaAnalisis, s: Segmento): { clave: string;
       return fijo(!a.en_directo ? 'Pre-partido' : a.viendo_partido ? 'Directo viendo' : 'Directo sin ver')
     case 'precipitada':
       return fijo(a.precipitada ? 'Sí' : 'No')
+    case 'promo':
+      return fijo(NOMBRE_PROMO[a.promo_tipo ?? ''] ?? NOMBRE_PROMO.otra)
+    case 'familia':
+      return atribuir(a.selecciones.map((x) => familiaDe(x.mercado, x.pronostico)))
     case 'mes': {
       const { mes } = enMadrid(a.fecha)
       return { clave: `#${mes}`, texto: nombreMes(mes) }
@@ -260,6 +278,7 @@ const ORDEN_FIJO: Partial<Record<Segmento, readonly string[]>> = {
   cuota: [...RANGOS_CUOTA, SIN_DATO],
   directo: ['Pre-partido', 'Directo viendo', 'Directo sin ver'],
   precipitada: ['No', 'Sí'],
+  promo: Object.values(NOMBRE_PROMO),
 }
 
 export type OrdenSegmento = 'beneficio' | 'n'
@@ -311,25 +330,30 @@ export type FilaAcierto = {
 }
 
 // Clave de una selección: mercado, o deporte + liga (igual que en los segmentos).
-function claveSeleccion(s: SeleccionAnalisis, por: AgrupacionAcierto): { clave: string; texto: string } {
+// Deporte y familia, igual; lo demás es de la apuesta entera (cuota, directo, promoción…).
+export function claveSeleccion(a: ApuestaAnalisis, s: SeleccionAnalisis, por: Segmento): { clave: string; texto: string } {
   if (por === 'liga') {
     if (!normalizar(s.liga)) return { clave: `#${SIN_DATO}`, texto: SIN_DATO }
     const texto = `${(s.deporte ?? '').trim()} · ${s.liga!.trim()}`
     return { clave: normalizar(texto), texto }
   }
-  return normalizar(s.mercado) ? { clave: normalizar(s.mercado), texto: s.mercado!.trim() } : { clave: `#${SIN_DATO}`, texto: SIN_DATO }
+  if (por === 'mercado' || por === 'deporte' || por === 'familia') {
+    const v = (por === 'familia' ? familiaDe(s.mercado, s.pronostico) : s[por])?.trim() ?? ''
+    return normalizar(v) ? { clave: normalizar(v), texto: v } : { clave: `#${SIN_DATO}`, texto: SIN_DATO }
+  }
+  return claveSegmento(a, por)
 }
 
 // Solo selecciones con estado propio ganada o perdida, de apuestas resueltas (nunca anuladas ni
 // pendientes). `tipo` opcional para mirar, p. ej., solo los "mismo partido".
-export function aciertos(apuestas: ApuestaAnalisis[], por: AgrupacionAcierto, tipo?: string): FilaAcierto[] {
+export function aciertos(apuestas: ApuestaAnalisis[], por: Segmento, tipo?: string): FilaAcierto[] {
   type G = { verdes: number; rojas: number; textos: Map<string, number>; todas: Set<ApuestaAnalisis>; conVerde: Set<ApuestaAnalisis>; conRoja: Set<ApuestaAnalisis> }
   const grupos = new Map<string, G>()
   for (const a of apuestas) {
     if (!cuenta(a) || (tipo && a.tipo !== tipo)) continue
     for (const s of a.selecciones) {
       if (s.estado !== 'ganada' && s.estado !== 'perdida') continue
-      const { clave, texto } = claveSeleccion(s, por)
+      const { clave, texto } = claveSeleccion(a, s, por)
       const g = grupos.get(clave) ?? { verdes: 0, rojas: 0, textos: new Map(), todas: new Set(), conVerde: new Set(), conRoja: new Set() }
       g.todas.add(a)
       if (s.estado === 'ganada') {
@@ -366,6 +390,45 @@ export function aciertos(apuestas: ApuestaAnalisis[], por: AgrupacionAcierto, ti
 export const aciertosPorMercado = (apuestas: ApuestaAnalisis[], tipo?: string) => aciertos(apuestas, 'mercado', tipo)
 export const aciertosPorLiga = (apuestas: ApuestaAnalisis[], tipo?: string) => aciertos(apuestas, 'liga', tipo)
 
+// ---------- Por promoción ----------
+
+// Lo que la promoción añadió a las apuestas GANADAS (superaumento y aumento). Ya está dentro del
+// beneficio. Sin el dato del aumento: se cuentan en `faltan`, nunca como 0. Un aumento negativo es
+// un dato dudoso: se cuenta aparte y no suma.
+export type ExtraPromo = { ganadas: number; conDato: number; extra: number | null; faltan: number; dudosas: number }
+
+export function extraPromo(apuestas: ApuestaAnalisis[]): ExtraPromo {
+  const x: ExtraPromo = { ganadas: 0, conDato: 0, extra: null, faltan: 0, dudosas: 0 }
+  for (const a of apuestas) {
+    if (!cuenta(a) || a.estado !== 'ganada' || (a.promo_tipo !== 'superaumento' && a.promo_tipo !== 'aumento')) continue
+    x.ganadas++
+    if (a.promo_aumento == null) x.faltan++
+    else if (num(a.promo_aumento) < 0) x.dudosas++
+    else {
+      x.conDato++
+      x.extra = (x.extra ?? 0) + num(a.promo_aumento)
+    }
+  }
+  return x
+}
+
+export type FilaPromo = FilaSegmento & { extra: ExtraPromo | null }
+
+// Filas en orden fijo; la de crédito, aparte.
+export function porPromocion(apuestas: ApuestaAnalisis[]): { filas: FilaPromo[]; credito: FilaPromo | null } {
+  const orden = Object.values(NOMBRE_PROMO)
+  const conAumento = [NOMBRE_PROMO.superaumento, NOMBRE_PROMO.aumento]
+  const todas = segmentar(apuestas, 'promo')
+    .sort((x, y) => orden.indexOf(x.etiqueta) - orden.indexOf(y.etiqueta))
+    .map((f) => {
+      if (!conAumento.includes(f.etiqueta)) return { ...f, extra: null }
+      const ids = new Set(f.ids)
+      return { ...f, extra: extraPromo(apuestas.filter((a) => ids.has(a.id))) }
+    })
+  const esC = (f: FilaPromo) => f.etiqueta === NOMBRE_PROMO.credito
+  return { filas: todas.filter((f) => !esC(f)), credito: todas.find(esC) ?? null }
+}
+
 // ---------- Detalle: las apuestas que forman una cifra ----------
 
 export type Color = 'todas' | 'verdes' | 'rojas'
@@ -380,6 +443,7 @@ export type Detalle = {
   etiqueta: string
   ids: string[] // apuestas a listar (más reciente primero)
   n: number // la cifra de la fila (apuestas en segmentos; selecciones en aciertos)
+  metricas?: Metricas // segmentos: el dinero de esas mismas apuestas
   selecciones?: number // aciertos: selecciones del color elegido
 } | null
 
@@ -388,7 +452,7 @@ export function detalle(apuestas: ApuestaAnalisis[], p: PeticionDetalle): Detall
   if (p.vista === 'seg') {
     const fila = segmentar(apuestas, p.seg).find((f) => f.clave === p.clave)
     if (!fila) return null
-    return { titulo: `${SEGMENTOS_TODOS[p.seg]}: ${fila.etiqueta}`, etiqueta: fila.etiqueta, ids: fila.ids, n: fila.n }
+    return { titulo: `${SEGMENTOS_TODOS[p.seg]}: ${fila.etiqueta}`, etiqueta: fila.etiqueta, ids: fila.ids, n: fila.n, metricas: fila }
   }
   const fila = aciertos(apuestas, p.por, p.tipo).find((f) => f.clave === p.clave)
   if (!fila) return null

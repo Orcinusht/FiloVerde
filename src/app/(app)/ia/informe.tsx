@@ -114,7 +114,7 @@ export async function PantallaInforme({ searchParams }: { searchParams: Busqueda
           <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface" data-historial="">
             {lista.map((x) => (
               <li key={x.id}>
-                <Link href={`/analisis/informe?id=${x.id}`} className="flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm">
+                <Link href={`/ia?id=${x.id}`} className="flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm">
                   <span className="min-w-0">
                     <span className="block font-medium">{fecha(x.created_at)}</span>
                     <span className="block text-muted">
@@ -376,7 +376,7 @@ function Texto({
         ) : x.id ? (
           <Link
             key={i}
-            href={`/apuestas/${x.id}?volver=${encodeURIComponent(`/analisis/informe?id=${id}`)}`}
+            href={`/apuestas/${x.id}?volver=${encodeURIComponent(`/ia?id=${id}`)}`}
             className="font-medium text-green-700 underline dark:text-green-400"
             data-apuesta-ref={x.clave}
           >

@@ -1,7 +1,8 @@
 'use client'
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
+import { HojaInferior } from './hoja-inferior'
 import {
   TIPOS_PERIODO,
   diaCorto,
@@ -137,24 +138,10 @@ function HojaPeriodo({
   cerrar: () => void
   elegir: (c: CambiosPeriodo) => void
 }) {
-  const id = useId()
   const esPersonalizado = nav.tipo == null && !nav.atajos.some((a) => a.activo)
   const [inicio, setInicio] = useState(esPersonalizado ? nav.desdeDia : '')
   const [fin, setFin] = useState(esPersonalizado ? nav.hastaDia : '')
   const [mes, setMes] = useState(mesDe(inicio || nav.desdeDia || hoy))
-  const botonCerrar = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    botonCerrar.current?.focus()
-    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && cerrar()
-    document.addEventListener('keydown', tecla)
-    const antes = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', tecla)
-      document.body.style.overflow = antes
-    }
-  }, [cerrar])
 
   const tocar = (d: string) => {
     if (!inicio || fin) {
@@ -175,92 +162,74 @@ function HojaPeriodo({
   for (let d = mes; d.slice(0, 7) === mes.slice(0, 7); d = sumarDias(d, 1)) dias.push(d)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center" data-hoja-periodo>
-      <button type="button" aria-label="Cerrar" tabIndex={-1} onClick={cerrar} className="absolute inset-0 bg-black/50" />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${id}-t`}
-        className="relative max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-border bg-background px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2"
-      >
-        <div aria-hidden="true" className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-border" />
-        <div className="flex items-center justify-between gap-2">
-          <h2 id={`${id}-t`} className="text-base font-semibold">
-            Periodo
-          </h2>
-          <button ref={botonCerrar} type="button" onClick={cerrar} className="flex h-11 items-center px-2 text-sm font-semibold text-muted">
-            Cerrar
+    <HojaInferior titulo="Periodo" cerrar={cerrar} data-hoja-periodo="">
+      <h3 className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted">Atajos</h3>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {nav.atajos.map((a) => (
+          <button
+            key={a.clave}
+            type="button"
+            data-atajo={a.clave}
+            aria-pressed={a.activo}
+            onClick={() => elegir(a.cambios)}
+            className={`h-11 rounded-xl border px-3 text-sm font-medium ${a.activo ? 'border-brand bg-brand text-brand-foreground' : 'border-border bg-surface'}`}
+          >
+            {a.texto}
           </button>
-        </div>
+        ))}
+      </div>
 
-        <h3 className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted">Atajos</h3>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {nav.atajos.map((a) => (
-            <button
-              key={a.clave}
-              type="button"
-              data-atajo={a.clave}
-              aria-pressed={a.activo}
-              onClick={() => elegir(a.cambios)}
-              className={`h-11 rounded-xl border px-3 text-sm font-medium ${a.activo ? 'border-brand bg-brand text-brand-foreground' : 'border-border bg-surface'}`}
-            >
-              {a.texto}
-            </button>
-          ))}
-        </div>
-
-        <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted">Rango personalizado</h3>
-        <p className="mt-1 text-xs text-muted">Toca el primer día y el último (los dos cuentan).</p>
-        <div className="mt-2 flex items-center justify-between">
-          <button type="button" aria-label="Mes anterior" onClick={() => setMes(otroMes(mes, -1))} className="flex h-11 w-11 items-center justify-center text-2xl">
-            <span aria-hidden="true">‹</span>
-          </button>
-          <p className="text-sm font-semibold" data-calendario-mes aria-live="polite">
-            {MESES[Number(mes.slice(5, 7)) - 1]} {mes.slice(0, 4)}
-          </p>
-          <button type="button" aria-label="Mes siguiente" onClick={() => setMes(otroMes(mes, 1))} className="flex h-11 w-11 items-center justify-center text-2xl">
-            <span aria-hidden="true">›</span>
-          </button>
-        </div>
-        <div className="grid grid-cols-7 gap-y-1 text-center" data-calendario>
-          {CABECERA.map((c) => (
-            <span key={c} aria-hidden="true" className="py-1 text-xs font-medium text-muted">
-              {c}
-            </span>
-          ))}
-          {Array.from({ length: huecos }, (_, i) => (
-            <span key={`h${i}`} />
-          ))}
-          {dias.map((d) => {
-            const extremo = d === inicio || d === hasta
-            const dentro = inicio && d > inicio && d < hasta
-            return (
-              <button
-                key={d}
-                type="button"
-                data-dia={d}
-                aria-pressed={!!(extremo || dentro)}
-                aria-label={diaCorto(d, hoy, true)}
-                onClick={() => tocar(d)}
-                className={`h-11 min-w-0 text-sm tabular-nums ${
-                  extremo ? 'rounded-xl bg-brand font-semibold text-brand-foreground' : dentro ? 'bg-brand/15' : ''
-                } ${d === hoy && !extremo ? 'font-bold underline' : ''}`}
-              >
-                {Number(d.slice(8, 10))}
-              </button>
-            )
-          })}
-        </div>
-        <button
-          type="button"
-          data-ver-rango
-          disabled={!inicio}
-          onClick={() => elegir({ periodo: 'personalizado', ref: '', desde: inicio, hasta })}
-          className="mt-3 h-12 w-full rounded-xl bg-brand text-sm font-semibold text-brand-foreground disabled:opacity-40"
-        >
-          {textoVer}
+      <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted">Rango personalizado</h3>
+      <p className="mt-1 text-xs text-muted">Toca el primer día y el último (los dos cuentan).</p>
+      <div className="mt-2 flex items-center justify-between">
+        <button type="button" aria-label="Mes anterior" onClick={() => setMes(otroMes(mes, -1))} className="flex h-11 w-11 items-center justify-center text-2xl">
+          <span aria-hidden="true">‹</span>
+        </button>
+        <p className="text-sm font-semibold" data-calendario-mes aria-live="polite">
+          {MESES[Number(mes.slice(5, 7)) - 1]} {mes.slice(0, 4)}
+        </p>
+        <button type="button" aria-label="Mes siguiente" onClick={() => setMes(otroMes(mes, 1))} className="flex h-11 w-11 items-center justify-center text-2xl">
+          <span aria-hidden="true">›</span>
         </button>
       </div>
-    </div>
+      <div className="grid grid-cols-7 gap-y-1 text-center" data-calendario>
+        {CABECERA.map((c) => (
+          <span key={c} aria-hidden="true" className="py-1 text-xs font-medium text-muted">
+            {c}
+          </span>
+        ))}
+        {Array.from({ length: huecos }, (_, i) => (
+          <span key={`h${i}`} />
+        ))}
+        {dias.map((d) => {
+          const extremo = d === inicio || d === hasta
+          const dentro = inicio && d > inicio && d < hasta
+          return (
+            <button
+              key={d}
+              type="button"
+              data-dia={d}
+              aria-pressed={!!(extremo || dentro)}
+              aria-label={diaCorto(d, hoy, true)}
+              onClick={() => tocar(d)}
+              className={`h-11 min-w-0 text-sm tabular-nums ${
+                extremo ? 'rounded-xl bg-brand font-semibold text-brand-foreground' : dentro ? 'bg-brand/15' : ''
+              } ${d === hoy && !extremo ? 'font-bold underline' : ''}`}
+            >
+              {Number(d.slice(8, 10))}
+            </button>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        data-ver-rango
+        disabled={!inicio}
+        onClick={() => elegir({ periodo: 'personalizado', ref: '', desde: inicio, hasta })}
+        className="mt-3 h-12 w-full rounded-xl bg-brand text-sm font-semibold text-brand-foreground disabled:opacity-40"
+      >
+        {textoVer}
+      </button>
+    </HojaInferior>
   )
 }

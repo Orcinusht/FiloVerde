@@ -9,7 +9,7 @@ const SECCIONES = [
   { href: '/apuestas', label: 'Apuestas', icon: IconTicket },
   { href: '/analisis', label: 'Análisis', icon: IconChart },
   { href: '/graficas', label: 'Gráficas', icon: IconLinea },
-  { href: '/bankroll', label: 'Bankroll', icon: IconWallet },
+  { href: '/ia', label: 'IA', icon: IconIA },
   { href: '/ajustes', label: 'Ajustes', icon: IconSettings },
 ] as const
 
@@ -30,7 +30,9 @@ function Barra({ pathname }: { pathname: string }) {
     >
       <ul className="mx-auto grid max-w-md grid-cols-5">
         {SECCIONES.map(({ href, label, icon: Icon }) => {
-          const activa = pathname === href || pathname.startsWith(`${href}/`)
+          const en = (r: string) => pathname === r || pathname.startsWith(`${r}/`)
+          // Bankroll se abre desde Apuestas (su tarjeta): marca esa pestaña.
+          const activa = en(href) || (href === '/apuestas' && en('/bankroll'))
           return (
             <li key={href}>
               <Link
@@ -85,12 +87,11 @@ function IconLinea() {
   )
 }
 
-function IconWallet() {
+function IconIA() {
   return (
     <Svg>
-      <path d="M3 7a2 2 0 0 1 2-2h13v4" />
-      <path d="M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2z" />
-      <circle cx="16" cy="14.5" r="1" fill="currentColor" />
+      <path d="M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8z" />
+      <path d="M19 3v4M17 5h4M19 17v4M17 19h4" />
     </Svg>
   )
 }

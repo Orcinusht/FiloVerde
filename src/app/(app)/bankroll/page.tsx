@@ -25,6 +25,7 @@ export default function Page({ searchParams }: PageProps<'/bankroll'>) {
     <>
       <PageHeader
         title="Bankroll"
+        volver={{ href: '/apuestas', texto: '← Apuestas' }}
         accion={
           <Link href="/bankroll/nuevo" className="flex h-11 items-center rounded-xl bg-brand px-4 text-sm font-semibold text-brand-foreground">
             + Movimiento

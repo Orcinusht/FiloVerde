@@ -122,6 +122,11 @@ archivo o panel ponerlas).
    Target): descartado por el usuario el 2026-12-23.** Partido en capturas unidas (instrucciones v10): en `main`
    desde el 2026-12-22 (`1ac4bf9`), sin probar aún con una lectura real. Ver "Registro: apuestas largas" y "Compartir desde el iPhone".
 
+8. **Análisis con filtros y cruces, y navegación nueva** (2026-12-23, rama `claude/dazzling-davinci-1ztwd8`; sin
+   migración): "Por promoción" con el extra ganado, filtros combinables, "Desglosar por" en el detalle, familias de
+   mercado, aciertos plegado, Bankroll como tarjeta en Apuestas y pestaña **IA**. **Sin fusionar en `main` y sin probar
+   en el móvil.** Ver "Análisis: filtros, promociones y desglose".
+
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
   producción con la cuenta de Google (balance: total = suma de los días; selector: Este mes, Últimos 30
@@ -286,7 +291,8 @@ src/
                         bloque "Por mes y por día de la semana"), controles.tsx (Selector y
                         Conmutador; FiltroFechas = las fichas de periodo de antes, que SOLO usan ya
                         Gráficas y Bankroll; todo en la dirección)
-        informe/          Informe con IA: page.tsx · informe.tsx (servidor: previa, generar, informe con sus
+        filtros.tsx       botón Filtrar, etiquetas de los filtros y Desplegable · tablas.tsx (tablas de filas)
+      ia/               pestaña IA. Informe con IA: page.tsx · informe.tsx (servidor: previa, generar, informe con sus
                           cifras y enlaces [A12], "Qué ha cambiado", historial) · cliente.tsx (Generar con
                           bloqueo del doble toque, "Generando…" que consulta cada 10 s, Borrar)
         detalle/          las apuestas que forman una fila (segmento o aciertos), con la tarjeta de
@@ -318,7 +324,7 @@ src/
                       punto más cercano al dedo (y con las flechas), puntos de depósito/retirada
     selector-periodo.tsx selector de periodo "tipo + navegador" (Día, Semana, Mes, Año, Todo, flechas,
                       "Volver a…", hoja inferior con atajos y calendario de rango); hoy solo en Análisis
-    bottom-nav.tsx    barra inferior de 5 pestañas (Apuestas, Análisis, Gráficas, Bankroll, Ajustes)
+    bottom-nav.tsx    barra inferior de 5 pestañas (Apuestas, Análisis, Gráficas, IA, Ajustes)
     apuestas/         formulario de revisión, flujo de capturas (registro-capturas.tsx: cola con
                       Anterior/Siguiente y resumen), eleccion-apuestas.tsx ("¿Cuáles quieres
                       guardar?"), lista, tarjeta-apuesta.tsx (la tarjeta de la lista, también en el
@@ -393,7 +399,7 @@ tests/                prueba de seguridad RLS + lógica de apuestas (logica.test
                       + casa de la tanda (casa-tanda.test.ts) + API-Football (api-futbol.test.ts)
                       + selector de periodo y balance de la semana (periodo-semana.test.ts)
                       + informe con IA (informe.test.ts) + apuestas largas (unir-capturas.test.ts)
-                      + compartir desde el iPhone (compartir.test.ts)
+                      + compartir desde el iPhone (compartir.test.ts) + filtros, promociones y desglose (filtros.test.ts)
 scripts/              iconos · simulador.mjs (Supabase + Claude + API-Football falsos) · probar-local.mjs (prueba completa) · probar-varias-capturas.mjs
 public/               sw.js e iconos
 ```
@@ -630,7 +636,7 @@ ya aplicada) + actualizar `tests/rls.test.mjs` si hay tablas nuevas.
 
 ## Informe con IA (rama `informe-ia`, 2026-12-01)
 
-Análisis → tarjeta "Informe con IA" → `/analisis/informe`. Analiza TODAS las apuestas resueltas con
+Pestaña **IA** (`/ia`; hasta el 2026-12-23, `/analisis/informe`). Analiza TODAS las apuestas resueltas con
 `ANTHROPIC_MODEL_ANALISIS` (Opus 5.5) bajo demanda. **No da pronósticos, no elige partidos ni jugadores, no
 promete beneficios ni propone importes; nunca cambia datos.** Las "reglas" son de disciplina, con su dato y
 cuándo revisarlas.
@@ -782,6 +788,36 @@ Reglas de cálculo sin cambios.
   antiguas con el límite de la primera apuesta; 23:30 de España en su día; semana del cambio de hora;
   día sin apuestas; total = filas = detalle = beneficio de Análisis) y la prueba local (selector,
   hoja, calendario, balance, día, semana anterior y 320/390/430 px en claro y oscuro).
+
+## Análisis: filtros, promociones y desglose (2026-12-23)
+
+Sin migración. Cálculos en `lib/analisis/filtros.ts` y `calculos.ts` (funciones puras, `tests/filtros.test.ts`); las
+tablas, en `analisis/tablas.tsx`. Las reglas de dinero no cambian.
+
+- **Un filtro = una condición "segmento = clave"** con la misma clave que "Por segmento": filtrar por LaLiga da las
+  cifras de la fila LaLiga. En la dirección: `fliga`, `fdeporte`, `ffamilia`, `fmercado`, `fdirecto` (`#Pre-partido` o
+  `#Directo` = viendo + sin ver), `fcuota`, `fpromo`, `fcasa` (`casa` a secas es la de Gráficas). Un valor por filtro.
+- **Dos reglas:** el DINERO solo cuenta apuestas con TODAS las selecciones coincidentes; el ACIERTO POR SELECCIÓN cuenta
+  cada selección que cumple (si hay varios filtros de selección, la misma los cumple todos), también en combinadas.
+  "Varios" y "Mixto" son de la apuesta entera. Aviso con cuántas quedan fuera del dinero por mezclar (`mezcladas`). Motivo:
+  164 de las 328 resueltas del usuario mezclan mercados.
+- **Se aplican** a resumen, mes y día, segmentos, promoción, aciertos y al detalle. **No** al balance de la semana, "En
+  juego", Gráficas ni el informe. Se conservan al cambiar de periodo. Panel en hoja inferior (`hoja-inferior.tsx`,
+  compartida con el selector de periodo); los puestos, como etiquetas con ✕.
+- **Familia de mercado**: la de `lib/informe/familias.ts` (palabras clave; "Sin familia" si no encaja). Solo en filtros y
+  desglose; "Por segmento" y Gráficas siguen con sus 9 segmentos (`promo` y `familia` están solo en `SEGMENTOS_TODOS`).
+- **Por promoción** (`porPromocion`): superaumento, aumento, asegurada, otra y sin promoción, en orden fijo; crédito,
+  aparte. **Extra ganado** (`extraPromo`) = suma de `promo_aumento` de las `ganada` (ni medias ni cash out); ya está dentro
+  del beneficio. Sin dato → "falta en N", nunca 0; negativo → dudoso, no suma.
+- **Desglosar por** (`?des=`; liga, familia, mercado, directo, cuota, promoción) en el detalle de cualquier fila, también
+  de un día del balance (sin filtros). En liga, familia y mercado, dinero y acierto por selección por separado; desde una
+  fila de aciertos, sin dinero. Cada fila abre su cruce (`cruce`, `cv=dinero|sel`), calculado con la misma función que la
+  tabla; "← Desglose" vuelve a la fila. Ordenado por nº: no se destacan "mejores combinaciones". El detalle enseña también
+  beneficio, apostado, yield y acierto de su lista.
+- **Aciertos por selección**: desplegable cerrado al entrar; abierto = `?acab=1`.
+- **Navegación**: barra = Apuestas, Análisis, Gráficas, **IA** (`/ia`; `/analisis/informe` redirige), Ajustes. Bankroll
+  sigue en `/bankroll`, se abre desde la tarjeta-cartera de Apuestas (48 px) y tiene "← Apuestas".
+- **Prueba**: `npm run probar:filtros` (~40 s): cada cifra contra la BD y contra su lista.
 
 ## Registro: apuestas largas (2026-12-22)
 
@@ -1392,6 +1428,7 @@ npm test             # prueba de seguridad RLS + lógica de apuestas + copia en 
 npm run probar:local # prueba COMPLETA en local con simulador de Supabase, Claude y API-Football + navegador móvil
                      # (capturas de pantalla en .prueba-local/; no usa internet ni datos reales)
 npm run probar:varias # prueba local corta de las apuestas largas (varias capturas); capturas en .prueba-varias/
+npm run probar:filtros # prueba local corta de filtros, promociones y desglose; capturas en .prueba-filtros/
 npm run lint         # revisar el código
 npm run build        # compilar como en producción
 npm run iconos       # regenerar iconos provisionales (usa Playwright del sistema)
@@ -1683,3 +1720,7 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-22 | **Atajo de iPhone fusionado en `main`**; la migración `20261223000001` la aplicó Claude con permiso expreso del usuario | Al pegarla el usuario no llegaba a FiloVerde. Las siguientes, como siempre: las pega el usuario |
 | 2026-12-22 | **IA v10: el partido se busca en toda la imagen y va en un campo propio al unir capturas**; las selecciones cortadas se reconocen por su sitio | Fallo del usuario: en una apuesta unida (Deportivo - Real Madrid) el partido, escrito debajo de las selecciones, no se cogía y salía una selección fantasma |
 | 2026-12-23 | **Compartir desde Android: descartado** | Decisión del usuario: no hace falta (usa iPhone) |
+| 2026-12-23 | **Filtros, "Por promoción", "Desglosar por" y navegación nueva** en la rama `claude/dazzling-davinci-1ztwd8` (sin migración) | Encargo del usuario: Análisis más corto y con cruces (p. ej. LaLiga en directo) |
+| 2026-12-23 | Filtros de liga y mercado: dinero solo con apuestas enteras; aciertos, con cada selección; aviso de las mezcladas | La mitad de las apuestas mezcla mercados; el dinero no se puede repartir entre selecciones |
+| 2026-12-23 | Familias de mercado en filtros y desglose, sin tocar "Por segmento" ni Gráficas | 98 mercados distintos: casi todo cruce por mercado exacto sale con muestra pequeña |
+| 2026-12-23 | Informe con IA en su pestaña `/ia`; Bankroll como tarjeta en Apuestas | Petición del usuario; los enlaces antiguos redirigen |

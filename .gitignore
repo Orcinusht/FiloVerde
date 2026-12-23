@@ -44,3 +44,4 @@ next-env.d.ts
 # Capturas de la prueba local
 /.prueba-local/
 /.prueba-varias/
+/.prueba-filtros/

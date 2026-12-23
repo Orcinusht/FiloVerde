@@ -12,14 +12,14 @@ import {
   enMadrid,
   esAgrupacionAcierto,
   esSegmentoSelector,
+  porPromocion,
   porcentaje,
   rachaTxt,
   resumen,
   segmentar,
   type AgrupacionAcierto,
   type ApuestaAnalisis,
-  type FilaAcierto,
-  type FilaSegmento,
+  type FilaPromo,
   type OrdenSegmento,
   type Segmento,
 } from '@/lib/analisis/calculos'
@@ -29,7 +29,10 @@ import { balanceSemana, leerBsem, semana, type FilaDia, type Semana } from '@/li
 import { SelectorPeriodo } from '@/components/selector-periodo'
 import { formatoImporte } from '@/lib/apuestas/dinero'
 import { NOMBRE_TIPO, TIPOS_APUESTA, esTipoApuesta } from '@/lib/apuestas/estados'
+import { filtrarApuestas, filtrarSelecciones, leerFiltros, mezcladas, panelFiltros } from '@/lib/analisis/filtros'
 import { Selector } from './controles'
+import { Desplegable, Filtros } from './filtros'
+import { ListaSegmento, TablaAciertos, colorTono, type Dinero } from './tablas'
 import { porDiaSemana, porMes } from '@/lib/analisis/evolucion'
 
 type Busqueda = Promise<Record<string, string | string[] | undefined>>
@@ -45,7 +48,9 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
   const tipo = esTipoApuesta(uno(sp.tipo)) ? uno(sp.tipo) : ''
   const ac: AgrupacionAcierto = esAgrupacionAcierto(uno(sp.ac)) ? (uno(sp.ac) as AgrupacionAcierto) : 'mercado'
 
-  let apuestas: ApuestaAnalisis[] = []
+  const filtros = leerFiltros((k) => uno(sp[k]))
+
+  let delPeriodo: ApuestaAnalisis[] = [] // sin filtrar
   let pendientes = { n: 0, importe: 0 } // "En juego": todas, sin filtro de fechas
   // Balance diario de la semana: su propia semana (`bsem`), NO depende del periodo elegido.
   let sem: Semana = semana(0, hoy, null)
@@ -57,7 +62,7 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
     if (!userId) fallo = 'sesion'
     else {
       let primera: string | null
-      ;[apuestas, pendientes, primera] = await Promise.all([
+      ;[delPeriodo, pendientes, primera] = await Promise.all([
         leerApuestasAnalisis(supabase, userId, rango),
         leerEnJuego(supabase, userId),
         leerPrimeraFecha(supabase, userId),
@@ -72,25 +77,17 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
   if (fallo === 'sesion') return <Aviso>Tu sesión ha caducado. Vuelve a entrar para ver tu análisis.</Aviso>
   if (fallo === 'error') return <Aviso>No se ha podido cargar el análisis. Recarga la página en unos segundos.</Aviso>
 
+  // Los filtros se aplican a todo lo del periodo; ni al balance de la semana ni a "En juego".
+  const apuestas = filtrarApuestas(delPeriodo, filtros)
+  const fuera = mezcladas(delPeriodo, filtros)
+  const filasAciertos = aciertos(filtrarSelecciones(delPeriodo, filtros), ac, tipo || undefined)
+  const avisoEnJuego = filtros.length ? 'Todas tus pendientes, sin aplicar filtros' : AVISO_EN_JUEGO
   const r = resumen(apuestas)
   const dinero = (c: number | null, conSigno = false) => formatoImporte(c, r.divisa, { conSigno })
 
   return (
     <div className="space-y-5 px-4 pb-6 pt-2">
       <BalanceSemana sem={sem} apuestas={apuestasSemana} hoy={hoy} divisa={apuestasSemana[0]?.divisa ?? r.divisa} sp={sp} />
-      <Link
-        href="/analisis/informe"
-        data-tarjeta-informe=""
-        className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 py-3"
-      >
-        <span className="min-w-0">
-          <span className="block font-semibold">Informe con IA</span>
-          <span className="block text-sm text-muted">Patrones de todas tus apuestas resueltas, bajo demanda</span>
-        </span>
-        <span aria-hidden="true" className="text-muted">
-          →
-        </span>
-      </Link>
 
       <div className="flex items-center gap-3 pt-1" aria-hidden="true">
         <span className="h-px flex-1 bg-border" />
@@ -101,6 +98,16 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
 
       <SelectorPeriodo nav={navegacionPeriodo(rango, hoy)} hoy={hoy} />
 
+      <div className="space-y-2">
+        <Filtros filtros={panelFiltros(delPeriodo, filtros)} />
+        {fuera > 0 && (
+          <p className="text-xs text-muted" data-aviso="mezcladas" data-n={fuera}>
+            {fuera === 1 ? '1 apuesta más tiene' : `${fuera} apuestas más tienen`} alguna selección de lo que buscas mezclada con otras: su
+            dinero no se cuenta aquí, pero esas selecciones sí están en «Aciertos por selección».
+          </p>
+        )}
+      </div>
+
       <ul className="space-y-1 rounded-2xl border border-border bg-surface p-3 text-xs text-muted">
         <li>Lo no marcado como directo cuenta como pre-partido, y lo no marcado como precipitada cuenta como normal (las casillas las marcas tú).</li>
         <li>Con pocas apuestas las cifras engañan: no se saca ninguna conclusión con muestra pequeña (menos de {MUESTRA_MINIMA}).</li>
@@ -109,11 +116,13 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
       {r.n === 0 ? (
         <div className="space-y-3">
           <p className="rounded-2xl border border-border bg-surface p-4 text-sm">
-            {rango.periodo === 'todo'
+            {filtros.length > 0 && delPeriodo.length > 0
+              ? 'Ninguna apuesta resuelta del periodo cumple todos los filtros. Quita alguno o cambia de periodo.'
+              : rango.periodo === 'todo'
               ? 'Todavía no hay apuestas resueltas. Cuando marques alguna como ganada, perdida, media o cash out, aparecerá aquí.'
               : 'No hay apuestas resueltas en este periodo. Prueba con otro periodo o con «Todo».'}
           </p>
-          {pendientes.n > 0 && <Tarjeta titulo="En juego" valor={`${pendientes.n} · ${dinero(pendientes.importe)}`} aviso={AVISO_EN_JUEGO} />}
+          {pendientes.n > 0 && <Tarjeta titulo="En juego" valor={`${pendientes.n} · ${dinero(pendientes.importe)}`} aviso={avisoEnJuego} />}
         </div>
       ) : (
         <>
@@ -123,7 +132,7 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
             </h2>
             <div className="grid grid-cols-2 gap-2">
               <Tarjeta titulo="Apuestas resueltas" valor={String(r.n)} />
-              <Tarjeta titulo="En juego" valor={String(pendientes.n)} nota={pendientes.n ? dinero(pendientes.importe) : undefined} aviso={AVISO_EN_JUEGO} />
+              <Tarjeta titulo="En juego" valor={String(pendientes.n)} nota={pendientes.n ? dinero(pendientes.importe) : undefined} aviso={avisoEnJuego} />
               <Tarjeta titulo="Importe apostado" valor={dinero(r.importe)} />
               <Tarjeta titulo="Beneficio neto" valor={dinero(r.beneficio, true)} tono={r.beneficio} />
               <Tarjeta titulo="Yield" valor={porcentaje(r.yield)} tono={r.yield ?? 0} />
@@ -189,26 +198,27 @@ export async function Analisis({ searchParams }: { searchParams: Busqueda }) {
             <ListaSegmento tabla="segmentos" filas={segmentar(apuestas, seg, orden)} dinero={dinero} enlace={(clave) => enlaceDetalleSegmento(sp, seg, clave)} />
           </section>
 
-          <section aria-labelledby="t-aciertos" className="space-y-2">
-            <h2 id="t-aciertos" className="text-sm font-semibold uppercase tracking-wide text-muted">
-              Aciertos por selección · {AGRUPACIONES_ACIERTO[ac]}
-            </h2>
-            <p className="text-xs text-muted">
-              Selecciones ganadas (verdes) y perdidas (rojas) de apuestas resueltas, sin dinero (el dinero es de la apuesta, no
-              de cada selección). Útil para ver qué condiciones fallan más.
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <Selector nombre="ac" etiqueta="Agrupar aciertos por" valor={ac} opciones={Object.entries(AGRUPACIONES_ACIERTO)} />
-              <Selector
-                nombre="tipo"
-                etiqueta="Tipo de apuesta"
-                valor={tipo}
-                opciones={[['', 'Todos los tipos'], ...TIPOS_APUESTA.map((t) => [t, NOMBRE_TIPO[t]] as [string, string])]}
-              />
-            </div>
-            <TablaAciertos filas={aciertos(apuestas, ac, tipo || undefined)} enlace={(clave) => enlaceDetalleAcierto(sp, ac, clave)} />
-          </section>
+          <PorPromocion apuestas={apuestas} dinero={dinero} enlace={(clave) => enlaceDetalleSegmento(sp, 'promo', clave)} />
         </>
+      )}
+
+      {(r.n > 0 || filasAciertos.length > 0) && (
+        <Desplegable param="acab" titulo={`Aciertos por selección · ${AGRUPACIONES_ACIERTO[ac]}`}>
+          <p className="text-xs text-muted">
+            Selecciones ganadas (verdes) y perdidas (rojas) de apuestas resueltas, sin dinero (el dinero es de la apuesta, no
+            de cada selección). Útil para ver qué condiciones fallan más.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <Selector nombre="ac" etiqueta="Agrupar aciertos por" valor={ac} opciones={Object.entries(AGRUPACIONES_ACIERTO)} />
+            <Selector
+              nombre="tipo"
+              etiqueta="Tipo de apuesta"
+              valor={tipo}
+              opciones={[['', 'Todos los tipos'], ...TIPOS_APUESTA.map((t) => [t, NOMBRE_TIPO[t]] as [string, string])]}
+            />
+          </div>
+          <TablaAciertos filas={filasAciertos} enlace={(clave) => enlaceDetalleAcierto(sp, ac, clave)} />
+        </Desplegable>
       )}
 
       <p className="text-center text-xs text-muted">
@@ -225,9 +235,6 @@ function Aviso({ children }: { children: React.ReactNode }) {
     </p>
   )
 }
-
-const colorTono = (tono?: number) =>
-  tono == null || tono === 0 ? '' : tono > 0 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'
 
 const AVISO_EN_JUEGO = 'Todas tus pendientes, sin filtro de fechas'
 
@@ -246,78 +253,7 @@ function Tarjeta({ titulo, valor, nota, tono, aviso }: { titulo: string; valor: 
   )
 }
 
-function MuestraPequena() {
-  return (
-    <span className="shrink-0 rounded-full border border-amber-500/50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
-      Muestra pequeña
-    </span>
-  )
-}
-
-// Fila pulsable: abre el detalle con las apuestas que la forman.
-function FilaEnlace({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <li>
-      <Link href={href} className="flex items-center gap-2 p-3 active:bg-background">
-        <div className="min-w-0 flex-1 space-y-1.5">{children}</div>
-        <span aria-hidden="true" className="shrink-0 text-lg text-muted">
-          ›
-        </span>
-      </Link>
-    </li>
-  )
-}
-
-// Barras horizontales de beneficio (verde positivo, rojo negativo) desde una línea central.
-function ListaSegmento({
-  tabla,
-  filas,
-  dinero,
-  enlace,
-}: {
-  tabla: string
-  filas: FilaSegmento[]
-  dinero: (c: number | null, s?: boolean) => string
-  enlace: (clave: string) => string
-}) {
-  const max = Math.max(1, ...filas.map((f) => Math.abs(f.beneficio)))
-  return (
-    <ul className="divide-y divide-border rounded-2xl border border-border bg-surface" data-tabla={tabla}>
-      {filas.map((f) => {
-        const ancho = `${(Math.abs(f.beneficio) / max) * 50}%`
-        return (
-          <FilaEnlace key={f.clave} href={enlace(f.clave)}>
-            <div className="flex items-start justify-between gap-2">
-              <p className="min-w-0 break-words text-sm font-medium">{f.etiqueta}</p>
-              {f.muestraPequena && <MuestraPequena />}
-            </div>
-            <div className="relative h-3 rounded-full bg-border/40" aria-hidden="true">
-              <div className="absolute inset-y-0 left-1/2 w-px bg-muted/60" />
-              {f.beneficio !== 0 && (
-                <div
-                  className={`absolute inset-y-0 rounded-full ${f.beneficio > 0 ? 'left-1/2 bg-green-600 dark:bg-green-500' : 'right-1/2 bg-red-600 dark:bg-red-500'}`}
-                  style={{ width: ancho }}
-                />
-              )}
-            </div>
-            <dl className="grid grid-cols-3 gap-x-2 gap-y-1 text-xs">
-              <Dato n="Apuestas" v={String(f.n)} />
-              <Dato n="Apostado" v={dinero(f.importe)} />
-              <Dato n="Beneficio" v={dinero(f.beneficio, true)} tono={f.beneficio} />
-              <Dato n="Yield" v={porcentaje(f.yield)} />
-              <Dato n="Acierto" v={porcentaje(f.acierto)} />
-              {f.nCredito > 0 && <Dato n="Con crédito" v={String(f.nCredito)} />}
-            </dl>
-          </FilaEnlace>
-        )
-      })}
-    </ul>
-  )
-}
-
 // ---------- Por mes y por día de la semana ----------
-
-type Dinero = (c: number | null, s?: boolean) => string
 
 // Las tablas por mes y por día de la semana del periodo elegido (la gráfica del beneficio
 // acumulado está en la pestaña Gráficas).
@@ -333,6 +269,46 @@ function PorMesYDia({ apuestas, dinero, enlace }: { apuestas: ApuestaAnalisis[];
       <ListaSegmento tabla="dias" filas={porDiaSemana(apuestas)} dinero={dinero} enlace={(clave) => enlace('dia', clave)} />
       <p className="text-xs text-muted">Meses y días en hora de España. Pulsa una fila para ver sus apuestas.</p>
     </section>
+  )
+}
+
+// ---------- Por promoción ----------
+
+function PorPromocion({ apuestas, dinero, enlace }: { apuestas: ApuestaAnalisis[]; dinero: Dinero; enlace: (clave: string) => string }) {
+  const { filas, credito } = porPromocion(apuestas)
+  return (
+    <section aria-labelledby="t-promo" className="space-y-2" data-seccion="promocion">
+      <h2 id="t-promo" className="text-sm font-semibold uppercase tracking-wide text-muted">
+        Por promoción
+      </h2>
+      {filas.length > 0 && <ListaSegmento tabla="promocion" filas={filas} dinero={dinero} enlace={enlace} pie={(f) => <Extra f={f} dinero={dinero} />} />}
+      {filas.some((f) => f.extra) && (
+        <p className="text-xs text-muted">El extra es lo que la promoción añadió a tus apuestas ganadas. Ya está dentro del beneficio: no lo sumes otra vez.</p>
+      )}
+      {credito && (
+        <>
+          <ListaSegmento tabla="promocion-credito" filas={[credito]} dinero={dinero} enlace={enlace} />
+          <p className="text-xs text-muted">Con crédito va aparte: su importe no era dinero propio y no entra en lo apostado, el yield ni el acierto.</p>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Extra({ f, dinero }: { f: FilaPromo; dinero: Dinero }) {
+  const x = f.extra
+  if (!x) return null
+  const avisos = [
+    x.faltan > 0 && `falta el dato en ${x.faltan} de ${x.ganadas} ganadas`,
+    x.dudosas > 0 && `${x.dudosas} con aumento negativo (dato dudoso), sin contar`,
+  ].filter(Boolean)
+  return (
+    <p className="text-xs" data-extra={x.extra ?? ''} data-extra-faltan={x.faltan}>
+      <span className="text-muted">Extra ganado por la promoción: </span>
+      <strong className="font-semibold tabular-nums">{x.extra == null ? '—' : dinero(x.extra, true)}</strong>
+      {x.ganadas === 0 && <span className="text-muted"> (ninguna ganada)</span>}
+      {avisos.length > 0 && <span className="text-amber-700 dark:text-amber-400"> · {avisos.join(' · ')}</span>}
+    </p>
   )
 }
 
@@ -466,43 +442,5 @@ function FilaBalance({
         <div className="flex min-h-12 items-center gap-2 px-3 py-2 pr-7">{contenido}</div>
       )}
     </li>
-  )
-}
-
-function Dato({ n, v, tono, clase = '' }: { n: string; v: string; tono?: number; clase?: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-muted">{n}</dt>
-      <dd className={`truncate font-semibold tabular-nums ${clase || colorTono(tono)}`}>{v}</dd>
-    </div>
-  )
-}
-
-// Aciertos por selección (mercado o liga): verdes, rojas, % verdes y total. Sin dinero.
-function TablaAciertos({ filas, enlace }: { filas: FilaAcierto[]; enlace: (clave: string) => string }) {
-  if (filas.length === 0) {
-    return <p className="rounded-2xl border border-border bg-surface p-3 text-sm text-muted">No hay selecciones ganadas o perdidas con este filtro.</p>
-  }
-  return (
-    <ul className="divide-y divide-border rounded-2xl border border-border bg-surface" data-tabla="aciertos">
-      {filas.map((f) => (
-        <FilaEnlace key={f.clave} href={enlace(f.clave)}>
-          <div className="flex items-start justify-between gap-2">
-            <p className="min-w-0 break-words text-sm font-medium">{f.etiqueta}</p>
-            {f.muestraPequena && <MuestraPequena />}
-          </div>
-          <div className="flex h-2.5 overflow-hidden rounded-full bg-border/40" aria-hidden="true">
-            <div className="bg-green-600 dark:bg-green-500" style={{ width: `${(f.verdes / f.n) * 100}%` }} />
-            <div className="bg-red-600 dark:bg-red-500" style={{ width: `${(f.rojas / f.n) * 100}%` }} />
-          </div>
-          <dl className="grid grid-cols-4 gap-x-2 text-xs">
-            <Dato n="Verdes" v={String(f.verdes)} clase="text-green-700 dark:text-green-400" />
-            <Dato n="Rojas" v={String(f.rojas)} clase="text-red-600 dark:text-red-400" />
-            <Dato n="% verdes" v={porcentaje(f.pctVerdes)} />
-            <Dato n="Total" v={String(f.n)} />
-          </dl>
-        </FilaEnlace>
-      ))}
-    </ul>
   )
 }
