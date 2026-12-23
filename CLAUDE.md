@@ -118,8 +118,9 @@ archivo o panel ponerlas).
    encoger, tope de 60 selecciones y "Hecha el" (también en el CSV). **Probada por el usuario en el móvil** (1
    lectura unida real, sin errores, 0,0455 $). **Segunda parte**: compartir desde fuera de la app.
    **Atajo de iPhone: fusionado en `main` el 2026-12-22** (migración `20261223000001` **aplicada**, comprobado en
-   solo lectura), **sin probar en un iPhone real**. Después, Android (Web Share
-   Target), NO empezado. Ver "Registro: apuestas largas" y "Compartir desde el iPhone".
+   solo lectura), **sin probar en un iPhone real**. **Android (Web Share
+   Target): descartado por el usuario el 2026-12-23.** Partido en capturas unidas (instrucciones v10): en `main`
+   desde el 2026-12-22 (`1ac4bf9`), sin probar aún con una lectura real. Ver "Registro: apuestas largas" y "Compartir desde el iPhone".
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
@@ -1681,3 +1682,4 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-22 | Una petición por imagen y agrupadas por un número al azar del Atajo | No choca con el límite de Vercel; las compartidas juntas llegan juntas |
 | 2026-12-22 | **Atajo de iPhone fusionado en `main`**; la migración `20261223000001` la aplicó Claude con permiso expreso del usuario | Al pegarla el usuario no llegaba a FiloVerde. Las siguientes, como siempre: las pega el usuario |
 | 2026-12-22 | **IA v10: el partido se busca en toda la imagen y va en un campo propio al unir capturas**; las selecciones cortadas se reconocen por su sitio | Fallo del usuario: en una apuesta unida (Deportivo - Real Madrid) el partido, escrito debajo de las selecciones, no se cogía y salía una selección fantasma |
+| 2026-12-23 | **Compartir desde Android: descartado** | Decisión del usuario: no hace falta (usa iPhone) |
