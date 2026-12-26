@@ -122,10 +122,10 @@ archivo o panel ponerlas).
    Target): descartado por el usuario el 2026-12-23.** Partido en capturas unidas (instrucciones v10): en `main`
    desde el 2026-12-22 (`1ac4bf9`), sin probar aún con una lectura real. Ver "Registro: apuestas largas" y "Compartir desde el iPhone".
 
-8. **Análisis con filtros y cruces, y navegación nueva** (2026-12-23, rama `claude/dazzling-davinci-1ztwd8`; sin
-   migración): "Por promoción" con el extra ganado, filtros combinables, "Desglosar por" en el detalle, familias de
-   mercado, aciertos plegado, Bankroll como tarjeta en Apuestas y pestaña **IA**. **Sin fusionar en `main` y sin probar
-   en el móvil.** Ver "Análisis: filtros, promociones y desglose".
+8. **Análisis con filtros y cruces, y navegación nueva: fusionado en `main` el 2026-12-26** (rama
+   `claude/dazzling-davinci-1ztwd8`; sin migración): "Por promoción" con el extra ganado, filtros combinables, "Desglosar por" en el detalle, familias de
+   mercado, aciertos plegado, Bankroll como tarjeta en Apuestas y pestaña **IA**. **Falta que el usuario lo
+   pruebe en el móvil.** Ver "Análisis: filtros, promociones y desglose".
 
 ### Pendiente (sin fase asignada salvo indicación; revisado el 2026-12-02, tras fusionar el informe con IA)
 - **Análisis: selector de periodo y balance de la semana** (fusionado el 2026-11-12, PR #13): verificar en
@@ -1724,3 +1724,4 @@ aplicadas con `supabase migration repair --status applied <versión>`.)
 | 2026-12-23 | Filtros de liga y mercado: dinero solo con apuestas enteras; aciertos, con cada selección; aviso de las mezcladas | La mitad de las apuestas mezcla mercados; el dinero no se puede repartir entre selecciones |
 | 2026-12-23 | Familias de mercado en filtros y desglose, sin tocar "Por segmento" ni Gráficas | 98 mercados distintos: casi todo cruce por mercado exacto sale con muestra pequeña |
 | 2026-12-23 | Informe con IA en su pestaña `/ia`; Bankroll como tarjeta en Apuestas | Petición del usuario; los enlaces antiguos redirigen |
+| 2026-12-26 | **Filtros, promociones, desglose y navegación nueva fusionados en `main`** | Publicado a petición del usuario, con todas las pruebas en verde; sin probar aún en un iPhone real |
